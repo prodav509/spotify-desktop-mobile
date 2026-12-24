@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
         /** Сколько ждём сообщение JS-моста, прежде чем считать страницу зависшей. */
         const val BRIDGE_STALE_MS = 45_000L
 
-        /** Не перезагружаем страницу чаще, чем раз в этот интервал. */
+        /** Минимальный интервал между запросами состояния при потере связи. */
         const val RECOVERY_COOLDOWN_MS = 180_000L
     }
 
@@ -105,10 +105,6 @@ class MainActivity : AppCompatActivity() {
     /** elapsedRealtime последнего сообщения моста (0 — ещё не было). */
     private var lastBridgeMessageAt: Long = 0L
     private var lastRecoveryAt: Long = 0L
-
-    /** Защита от дублированного page-target после входа в аккаунт. */
-    private var sawLoginHost: Boolean = false
-    private var recreatedAfterLogin: Boolean = false
 
     private var defaultUserAgent: String = ""
     private var defaultUserAgentMetadata: UserAgentMetadata? = null
@@ -147,7 +143,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Разрешаем отладку WebView (для диагностики через chrome://inspect / adb)
-        WebView.setWebContentsDebuggingEnabled(true)
+        WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
 
         defaultUserAgent = WebSettings.getDefaultUserAgent(this)
 
@@ -411,26 +407,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Watchdog: если страница на open.spotify.com давно не присылает ни одного
-     * сообщения JS-моста (замерли кнопки/состояние), аккуратно перезагружаем её.
-     * Не трогаем login-хосты и не перезагружаем чаще, чем раз в RECOVERY_COOLDOWN_MS.
-     */
+    private fun requestPlayerState() {
+        webView.evaluateJavascript(
+            "if(window.__spotifyDesktopSendState) window.__spotifyDesktopSendState();",
+            null
+        )
+    }
+
     private fun checkBridgeHealth() {
         if (lastBridgeMessageAt == 0L || !::webView.isInitialized) return
-        val host = webView.url?.let { Uri.parse(it).host } ?: return
-        if (host != "open.spotify.com") return
-
         val now = SystemClock.elapsedRealtime()
-        if (now - lastBridgeMessageAt > BRIDGE_STALE_MS &&
-            now - lastRecoveryAt > RECOVERY_COOLDOWN_MS
-        ) {
-            lastRecoveryAt = now
-            lastBridgeMessageAt = now // grace-период, чтобы не зациклиться
-            Log.w(TAG, "JS bridge stale > ${BRIDGE_STALE_MS}ms — reload web player")
-            Toast.makeText(this, "Плеер не отвечает — перезагружаю страницу", Toast.LENGTH_SHORT).show()
-            webView.reload()
-        }
+        if (now - lastBridgeMessageAt <= BRIDGE_STALE_MS ||
+            now - lastRecoveryAt <= RECOVERY_COOLDOWN_MS) return
+        if (webView.url?.let { Uri.parse(it).host } != "open.spotify.com") return
+        lastRecoveryAt = now
+        requestPlayerState()
     }
 
     /** Ручное обновление из верхнего бара (сбрасывает и watchdog-таймеры). */
@@ -577,9 +568,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
+            val mobile = assets.open("mobile.js").bufferedReader().use { it.readText() }
             WebViewCompat.addDocumentStartJavaScript(
                 webView,
-                earlyCssScript() + "\n" + desktopDocumentStartScript + "\n" + playbackMonitorScript,
+                earlyCssScript() + "\n" + mobile + "\n" + desktopDocumentStartScript + "\n" + playbackMonitorScript,
                 DESKTOP_ORIGINS
             )
         } catch (t: Throwable) {
@@ -600,7 +592,7 @@ class MainActivity : AppCompatActivity() {
                             isMainFrame: Boolean,
                             replyProxy: JavaScriptReplyProxy
                         ) {
-                            handlePlaybackMessage(message.data)
+                            if (isMainFrame && sourceOrigin.host == "open.spotify.com") handlePlaybackMessage(message.data)
                         }
                     }
                 )
@@ -653,13 +645,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showMoreMenu() {
         if (!::webView.isInitialized) return
-        val options = arrayOf("⟳  Обновить страницу", "🔋  Фоновая работа (без оптимизации)")
+        val options = arrayOf("Цветовая палитра", "Обновить страницу", "Фоновая работа (без оптимизации)")
         android.app.AlertDialog.Builder(this)
             .setTitle("Spotify Desktop")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> manualReload()
-                    1 -> requestIgnoreBatteryOptimization()
+                    0 -> webView.evaluateJavascript("window.__sdPalette && window.__sdPalette()", null)
+                    1 -> manualReload()
+                    2 -> requestIgnoreBatteryOptimization()
                 }
             }
             .setNegativeButton("Закрыть", null)
@@ -781,17 +774,10 @@ class MainActivity : AppCompatActivity() {
                 if (url != null) {
                     val host = Uri.parse(url).host
                     Log.d(TAG, "onPageStarted host=$host desktopIdentity=$desktopIdentity")
-                    if (host == "accounts.spotify.com") sawLoginHost = true
                     val needDesktop = isDesktopHost(host)
                     if (needDesktop != desktopIdentity) {
-                        Log.d(TAG, "identity switch needDesktop=$needDesktop -> loadUrl/url")
-                        // Страница загрузилась с неправильной identity — переключаем и перезагружаем один раз
+                        // Do not enqueue a second navigation from an already started request.
                         applyIdentity(needDesktop)
-                        // Раньше здесь был view.reload(): при переходе open.spotify → accounts.spotify
-                        // он мог перезагрузить ещё не закоммиченную навигацию обратно на open.spotify
-                        // (net::ERR_ABORTED), и кнопка «Войти» молча ничего не делала.
-                        // Грузим именно целевой url уже с новой identity.
-                        view?.post { if (!url.isNullOrEmpty()) view.loadUrl(url) else view.reload() }
                     }
                 }
             }
@@ -811,15 +797,8 @@ class MainActivity : AppCompatActivity() {
                 val host = url?.let { Uri.parse(it).host } ?: ""
                 if (host == "open.spotify.com") {
                     lastBridgeMessageAt = SystemClock.elapsedRealtime()
-                    // После логина WebView мог создать второй page-target (popup) —
-                    // состояние страницы тогда «залипает». Один раз пересоздаём Activity
-                    // (WebView перезапустится на open.spotify.com с одной сессией).
-                    if (sawLoginHost && !recreatedAfterLogin) {
-                        recreatedAfterLogin = true
-                        uiHandler.postDelayed({
-                            if (!isFinishing && !isDestroyed) recreate()
-                        }, 1500L)
-                    }
+                    // Обновить состояние после входа, не пересоздавая Activity.
+                    requestPlayerState()
                     // Подбираем масштаб так, чтобы десктопный layout шириной 800 CSS-px
                     // целиком помещался по ширине экрана телефона (не нужно скроллить вбок).
                     val dm = resources.displayMetrics
@@ -857,7 +836,7 @@ class MainActivity : AppCompatActivity() {
                             // WebView отменяет запрос (net::ERR_ABORTED) и остаётся на старой
                             // странице. Поэтому UA меняем, отменяем переход и грузим его заново.
                             applyIdentity(needDesktop)
-                            view?.post { view.loadUrl(url) }
+                            view?.post { if (!isDestroyed && desktopIdentity == needDesktop) view.loadUrl(url) }
                             return true
                         }
                     }
@@ -877,7 +856,12 @@ class MainActivity : AppCompatActivity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.grant(request.resources)
+                if (request == null) return
+                val media = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                val origin = request.origin
+                if (origin.scheme == "https" && origin.host == "open.spotify.com" &&
+                    origin.port in listOf(-1, 443) && media in request.resources
+                ) request.grant(arrayOf(media)) else request.deny()
             }
 
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
@@ -891,11 +875,16 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (::webView.isInitialized && webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                webView.evaluateJavascript(
+                    "(function(){var d=document.getElementById('sd-palette');if(d&&d.open){d.close();return true;}return false;})()"
+                ) { closed ->
+                    if (closed != "true" && !isDestroyed && !isFinishing) {
+                        if (webView.canGoBack()) webView.goBack()
+                        else {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                        }
+                    }
                 }
             }
         })
@@ -924,17 +913,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        uiHandler.removeCallbacks(uiTicker)
+        uiHandler.removeCallbacksAndMessages(null)
         PlaybackLink.onCommand = null
         // Activity закрывается (не Home): плеера больше нет — снимаем playing/wake lock.
         PlaybackLink.updateState(PlaybackSnapshot())
         CookieManager.getInstance().flush()
+        if (::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
         super.onDestroy()
     }
 
     private val desktopDocumentStartScript: String = """
         (function () {
           'use strict';
+          if (window !== window.top) return;
           try {
             // Офлайн-баннер + последний известный трек (сохраняется монитором в localStorage).
             (function () {
@@ -975,85 +969,6 @@ class MainActivity : AppCompatActivity() {
             })();
           } catch (e) {}
           try {
-            // Детектор страниц-ошибок Spotify + авто-ретрай (15 c) + ручная кнопка «Повторить».
-            // При 504 на `/` сразу уходим на /search (он тогда отдаётся 200), оттуда SPA «Главная».
-            (function () {
-              var RETRY_MS = 15000;
-              var tick = null;
-              var nextAt = 0;
-              function isErrPage() {
-                try {
-                  if (document.readyState !== 'complete' || !document.body) return false;
-                  if (document.body.children.length > 8) return false;
-                  var t = document.body.textContent || '';
-                  if (t.length > 400) return false;
-                  return /upstream request timeout|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|Gateway Timeout|Service Unavailable/i.test(t);
-                } catch (e) { return false; }
-              }
-              function doRetry() {
-                try {
-                  var n = parseInt(sessionStorage.getItem('sdRetryN') || '0', 10) || 0;
-                  sessionStorage.setItem('sdRetryN', String(n + 1));
-                } catch (e) {}
-                if (location.pathname === '/') location.replace('https://open.spotify.com/search');
-                else location.reload();
-              }
-              function hideErr() {
-                var o = document.getElementById('sd-error-overlay');
-                if (o) o.remove();
-                document.documentElement.classList.remove('sd-error');
-                if (tick) { clearInterval(tick); tick = null; }
-              }
-              function showErr() {
-                document.documentElement.classList.add('sd-error');
-                var o = document.getElementById('sd-error-overlay');
-                if (!o) {
-                  o = document.createElement('div');
-                  o.id = 'sd-error-overlay';
-                  o.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:400 14px/1.4 sans-serif;';
-                  o.innerHTML = '<div style="font-size:22px;font-weight:700;">Spotify временно недоступен</div>' +
-                    '<div id="sd-error-sub" style="font-size:14px;opacity:.75;max-width:460px;"></div>' +
-                    '<button id="sd-error-retry" type="button" style="margin-top:8px;padding:10px 22px;border:0;border-radius:999px;background:#1ed760;color:#001b0a;font-weight:700;font-size:15px;cursor:pointer;">Повторить</button>';
-                  (document.documentElement || document.body).appendChild(o);
-                  o.querySelector('#sd-error-retry').addEventListener('click', doRetry);
-                }
-                if (!tick) {
-                  nextAt = Date.now() + RETRY_MS;
-                  tick = setInterval(function () {
-                    try {
-                      if (!isErrPage()) { hideErr(); return; }
-                      var left = Math.max(0, Math.ceil((nextAt - Date.now()) / 1000));
-                      var sub = document.getElementById('sd-error-sub');
-                      if (sub) sub.textContent = 'Сервер Spotify не ответил. Пробую снова через ' + left + ' с…';
-                      if (Date.now() >= nextAt) { clearInterval(tick); tick = null; doRetry(); }
-                    } catch (e) {}
-                  }, 500);
-                }
-              }
-              function check() {
-                try {
-                  if (isErrPage()) {
-                    if (location.pathname === '/' && !sessionStorage.getItem('sd504r')) {
-                      sessionStorage.setItem('sd504r', '1');
-                      location.replace('https://open.spotify.com/search');
-                      return;
-                    }
-                    showErr();
-                    return;
-                  }
-                  hideErr();
-                  if (document.readyState === 'complete' && document.body && document.body.children.length > 8) {
-                    if (sessionStorage.getItem('sd504r')) sessionStorage.removeItem('sd504r');
-                    if (sessionStorage.getItem('sdRetryN')) sessionStorage.removeItem('sdRetryN');
-                  }
-                } catch (e) {}
-              }
-              setInterval(check, 2000);
-              window.addEventListener('load', check);
-              check();
-            })();
-          } catch (e) {}
-          try {
             // Нижняя навигация как в мобильном приложении (Figma reference): Главная / Поиск / Медиатека.
             (function () {
               var ICONS = {
@@ -1062,7 +977,7 @@ class MainActivity : AppCompatActivity() {
                 library: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4v16M9 4v16M14 5l5 15" stroke-linecap="round"/></svg>'
               };
               function build() {
-                if (document.getElementById('sd-bottom-nav')) return;
+                if (!document.documentElement || document.getElementById('sd-bottom-nav')) return;
                 var nav = document.createElement('div');
                 nav.id = 'sd-bottom-nav';
                 nav.innerHTML = '<button data-nav="home">' + ICONS.home + '<span>Главная</span></button>' +
@@ -1385,10 +1300,11 @@ class MainActivity : AppCompatActivity() {
                   var p = location.pathname;
                   // v2.06: запоминаем последнее место (страница + скролл) для возврата после reload/перезапуска
                   try {
-                    if (Date.now() >= (window.__sdLocHoldUntil || 0)) {
+                    if (Date.now() >= (window.__sdLocHoldUntil || 0) && document.querySelector('main') &&
+                        !document.documentElement.classList.contains('sd-error') && !location.search) {
                       var sdMainEl = document.querySelector('main');
                       var sdScEl = sdMainEl && sdMainEl.parentElement ? sdMainEl.parentElement.parentElement : null;
-                      var sdLocU = location.pathname + location.search;
+                      var sdLocU = location.pathname;
                       var sdLocY = sdScEl ? Math.round(sdScEl.scrollTop || 0) : 0;
                       var sdLocKey = sdLocU + '|' + sdLocY;
                       if (window.__sdLocLast !== sdLocKey) {
@@ -1431,7 +1347,7 @@ class MainActivity : AppCompatActivity() {
                     if (!hdr) {
                       hdr = document.createElement('div');
                       hdr.id = 'sd-home-header';
-                      hdr.innerHTML = '<div class="hi"></div><button class="more" aria-label="Меню">⋯</button><div class="av"></div>';
+                      hdr.innerHTML = '<div class="hi"></div><button type="button" class="sd-theme-button" aria-label="Цветовая палитра"></button><button class="more" aria-label="Меню">⋯</button><div class="av"></div>';
                       (document.documentElement || document.body).appendChild(hdr);
                     }
                     var hh2 = new Date().getHours();
@@ -1502,20 +1418,37 @@ class MainActivity : AppCompatActivity() {
                 // v2.06: после reload/перезапуска на "/" вернуть на сохранённую страницу; скролл восстановить
                 try {
                   var sdRlRaw = localStorage.getItem('sdLastLocV1');
+                  var firstVisit = !sessionStorage.getItem('sdVisitedV3');
+                  sessionStorage.setItem('sdVisitedV3', '1');
                   if (sdRlRaw) {
                     var sdRl = JSON.parse(sdRlRaw);
                     if (sdRl && sdRl.u && (Date.now() - (sdRl.t || 0) < 24 * 3600 * 1000)) {
                       var sdRlCur = location.pathname + location.search;
-                      if (sdRlCur !== sdRl.u && sdRl.u !== '/') {
-                        window.__sdLocHoldUntil = Date.now() + 10000;
-                        setTimeout(function () {
-                          try { if ((location.pathname + location.search) !== sdRl.u) location.replace('https://open.spotify.com' + sdRl.u); } catch (e) {}
-                        }, 1400);
-                      } else if (sdRlCur === sdRl.u && sdRl.y > 0) {
+                      // Only restore an internal route once on a clean launch.
+                      // Never replace a deep link, login callback or error fallback.
+                      var restore = firstVisit && sdRlCur === '/' &&
+                        /^\/(?:collection(?:\/tracks)?|search|(?:playlist|album|artist)\/[a-zA-Z0-9]+)$/.test(sdRl.u);
+                      if (restore || sdRlCur === sdRl.u && sdRl.y > 0) {
                         window.__sdLocHoldUntil = Date.now() + 15000;
                         var sdRlTries = 0;
                         var sdRlTimer = setInterval(function () {
                           sdRlTries++;
+                          if (restore && location.pathname === '/' && document.querySelector('main') &&
+                              !document.documentElement.classList.contains('sd-error')) {
+                            restore = false;
+                            try {
+                              history.replaceState(history.state, '', sdRl.u);
+                              window.dispatchEvent(new PopStateEvent('popstate'));
+                            } catch (_) {}
+                            return;
+                          }
+                          if ((!restore && location.pathname + location.search !== sdRl.u) ||
+                              (restore && location.pathname !== '/') || sdRlTries > 30) {
+                            clearInterval(sdRlTimer);
+                            window.__sdLocHoldUntil = 0;
+                            return;
+                          }
+                          if (restore) return;
                           try {
                             var sdRm = document.querySelector('main');
                             var sdRs = sdRm && sdRm.parentElement ? sdRm.parentElement.parentElement : null;
@@ -1525,7 +1458,7 @@ class MainActivity : AppCompatActivity() {
                               window.__sdLocHoldUntil = 0;
                             }
                           } catch (e) {}
-                          if (sdRlTries > 30) { clearInterval(sdRlTimer); window.__sdLocHoldUntil = 0; }
+
                         }, 500);
                       }
                     }
@@ -1756,6 +1689,37 @@ class MainActivity : AppCompatActivity() {
                   rpB.setAttribute('aria-pressed', rOn ? 'true' : 'false');
                 }
               }
+              // Keep Spotify's own buttons, links and seek input in their React tree.
+              // Only flatten wrappers between these controls and the footer.
+              var miniNodes = [];
+              function layoutMini(bar) {
+                var song = bar.querySelector('[data-testid="now-playing-widget"], .now-playing-widget-v2, [data-testid="context-item-info"]');
+                var art = bar.querySelector('[data-testid="cover-art-image"]');
+                var title = bar.querySelector('[data-testid="context-item-link"], [data-testid="context-item-info-title"], [data-testid="nowplaying-track-link"]');
+                while (song && song !== bar && ((art && !song.contains(art)) || (title && !song.contains(title)))) {
+                  song = song.parentElement;
+                }
+                var parts = [
+                  song && song !== bar && !song.querySelector('[data-testid="control-button-playpause"]') ? song : null,
+                  bar.querySelector('[data-testid="control-button-skip-back"]'),
+                  bar.querySelector('[data-testid="control-button-playpause"]'),
+                  bar.querySelector('[data-testid="control-button-skip-forward"]'),
+                  bar.querySelector('[data-testid="playback-progressbar"]')
+                ];
+                if (parts.every(function (node, i) { return node === miniNodes[i]; })) return;
+                bar.classList.remove('sd-mini');
+                bar.querySelectorAll('[data-sd-part]').forEach(function (el) { el.removeAttribute('data-sd-part'); });
+                miniNodes = parts;
+                if (parts.some(function (el) { return !el; })) return;
+                var names = ['song', 'prev', 'play', 'next', 'seek'];
+                parts.forEach(function (el, i) {
+                  el.setAttribute('data-sd-part', names[i]);
+                  for (var p = el.parentElement; p && p !== bar; p = p.parentElement) {
+                    p.setAttribute('data-sd-part', 'wrap');
+                  }
+                });
+                bar.classList.add('sd-mini');
+              }
               function npvUpdate() {
                 if (document.visibilityState === 'hidden') return;
                 npvTick = (npvTick + 1) % 4;
@@ -1767,9 +1731,10 @@ class MainActivity : AppCompatActivity() {
                 // она обрезается и дублирует инфу.
                 var barEl = document.querySelector('[data-testid="now-playing-bar"]');
                 if (barEl) {
+                  layoutMini(barEl);
                   for (var i = 0; i < barEl.children.length; i++) {
                     var ch = barEl.children[i];
-                    if (ch.style.display !== 'none' && (ch.textContent || '').indexOf('Играет здесь') >= 0) {
+                    if (!ch.querySelector('button') && ch.style.display !== 'none' && (ch.textContent || '').indexOf('Играет здесь') >= 0) {
                       ch.style.setProperty('display', 'none', 'important');
                     }
                   }
@@ -2043,7 +2008,7 @@ class MainActivity : AppCompatActivity() {
     private val playbackMonitorScript: String = """
         (function () {
           'use strict';
-          if (window.__spotifyDesktopMonitorInstalled) return;
+          if (window !== window.top || location.hostname !== 'open.spotify.com' || window.__spotifyDesktopMonitorInstalled) return;
           window.__spotifyDesktopMonitorInstalled = true;
 
           function q(selectors) {
@@ -2099,26 +2064,6 @@ class MainActivity : AppCompatActivity() {
               var mediaLooksLikeTrack = !!(media && isFinite(media.duration) && media.duration > 30);
               if (!durationMs && mediaLooksLikeTrack) durationMs = Math.round(media.duration * 1000);
               if (!positionMs && mediaLooksLikeTrack && isFinite(media.currentTime)) positionMs = Math.round(media.currentTime * 1000);
-              // v1.95: сторож застрявшего времени. После сна/фона/конца трека Spotify может
-              // показывать «Пауза», но текст позиции застывает на длительности (3:04 / 3:04) —
-              // тогда наша полоска стоит на 100%. Перезагрузка WebView возвращает часы и плеер.
-              try {
-                if (document.visibilityState !== 'hidden' && playing && durationMs > 0 && positionMs >= durationMs - 400) {
-                  var sdNow = Date.now();
-                  if (!window.__sdEndStuckAt) window.__sdEndStuckAt = sdNow;
-                  else if (sdNow - window.__sdEndStuckAt > 8000) {
-                    var sdLastReload = 0;
-                    try { sdLastReload = parseInt(sessionStorage.getItem('sdEndReloadAt') || '0', 10) || 0; } catch (e) {}
-                    if (sdNow - sdLastReload > 120000) {
-                      window.__sdEndStuckAt = 0;
-                      try { sessionStorage.setItem('sdEndReloadAt', String(sdNow)); } catch (e) {}
-                      location.reload();
-                    }
-                  }
-                } else {
-                  window.__sdEndStuckAt = 0;
-                }
-              } catch (e) {}
               try {
                 if (title) {
                   var sdLastKey = title + '\n' + artist;
