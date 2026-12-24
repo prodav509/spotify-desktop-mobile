@@ -1400,7 +1400,9 @@ class MainActivity : AppCompatActivity() {
                         if (document.documentElement.classList.contains('sd-npv-open')) {
                           var vb = document.querySelectorAll('button[aria-label]');
                           for (var vi = 0; vi < vb.length; vi++) {
-                            if (/Скрыть экран/i.test(vb[vi].getAttribute('aria-label') || '') && vb[vi].offsetParent) { vb[vi].click(); return; }
+                            // v2.14: кнопка Spotify «Скрыть экран» может иметь offsetParent=null/0×0
+                            // (рекламный экран) — клик по ней всё равно работает и сворачивает ad/Now Playing.
+                            if (/Скрыть экран/i.test(vb[vi].getAttribute('aria-label') || '')) { vb[vi].click(); return; }
                           }
                         }
                         if (window.history.length > 1) window.history.back();
