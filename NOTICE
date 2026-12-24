@@ -1,0 +1,19 @@
+Spotify Desktop Mobile
+Copyright (c) 2026 Koshmarjk
+Author: Koshmarjk <https://github.com/Koshmarjk>
+Original repository: https://github.com/Koshmarjk/spotify-desktop-mobile
+
+Этот проект (исходники, APK, дизайн, документация, баннер, аватар, скриншоты)
+создан Koshmarjk. При копировании, форке, изменении или публикации
+сборки ОБЯЗАТЕЛЬНО указывай автора и ссылку на оригинал.
+
+Неофициальный проект. Не аффилирован со Spotify AB.
+«Spotify» является товарным знаком Spotify AB.
+Проект не является форком Spotify, не взламывает и не блокирует рекламу
+(на время рекламы выключается звук и приводится к мобильному виду интерфейс).
+Используется официальный веб-плеер https://open.spotify.com.
+
+Third-party notices:
+- Spotify Web Player — © Spotify AB; используется по ссылке через WebView.
+- Android / Kotlin / Gradle — соответствующие лицензии.
+- Шрифты и изображения принадлежат их правообладателям.
