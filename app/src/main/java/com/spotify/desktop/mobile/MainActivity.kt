@@ -1655,6 +1655,10 @@ class MainActivity : AppCompatActivity() {
                       return;
                     }
                     sdFigCmd(figCmd);
+                    // v2.05: сразу перерисовать индикацию после команды (нативная aria меняется ~45мс)
+                    setTimeout(function () { sdFigPaint(panel); }, 60);
+                    setTimeout(function () { sdFigPaint(panel); }, 250);
+                    setTimeout(function () { sdFigPaint(panel); }, 700);
                   }
                 });
                 var tr = panel.querySelector('.sd-fig-track');
