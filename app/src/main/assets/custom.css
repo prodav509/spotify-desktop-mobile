@@ -22,6 +22,8 @@ html {
   --sd-nav: calc(clamp(68px, calc(var(--sd-view) * .08), 124px) + env(safe-area-inset-bottom, 0px));
   --sd-header: clamp(72px, calc(var(--sd-view) * .075), 116px);
   --sd-accent: #1ed760;
+  --sd-header-shade: transparent;
+  --sd-card-shade: transparent;
   --sd-tint: #19382e;
   --sd-surface: #24352f;
 }
@@ -64,7 +66,7 @@ html.sd-home div:has(> a [data-testid="shortcut-image"]) {
   max-height: none !important;
   border-radius: 12px;
   overflow: hidden;
-  background: var(--sd-surface);
+  background: linear-gradient(var(--sd-card-shade),var(--sd-card-shade)), var(--sd-surface);
 }
 html.sd-home a:has([data-testid="shortcut-image"]) {
   position: relative !important;
@@ -167,7 +169,7 @@ html:not(.sd-home):not(.sd-search) main { padding-top: calc(var(--sd-header) + 1
   flex: 0 0 auto;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--sd-accent), var(--sd-tint));
-  color: #04150b;
+  color: var(--sd-ink, #04150b);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -294,7 +296,7 @@ body {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-#sd-bottom-nav button.active { color: var(--sd-accent); }
+#sd-bottom-nav button.active { color: var(--sd-highlight, var(--sd-accent)); }
 #sd-bottom-nav svg { width: 2em; height: 2em; display: block; }
 
 /* floating rounded now-playing bar + bigger controls */
@@ -368,7 +370,7 @@ main a.sd-seeall {
   padding: 0 24px;
   border-radius: 999px;
   background: var(--sd-accent) !important;
-  color: #04150b !important;
+  color: var(--sd-ink, #04150b) !important;
   font-size: 0 !important;
   font-weight: 800;
   line-height: 1;
@@ -376,7 +378,7 @@ main a.sd-seeall {
   text-decoration: none !important;
 }
 main a.sd-seeall span { display: none !important; }
-main a.sd-seeall::after { content: 'Все'; font-size: 22px; font-weight: 800; color: #04150b; }
+main a.sd-seeall::after { content: 'Все'; font-size: 22px; font-weight: 800; color: var(--sd-ink, #04150b); }
 
 /* Масштабируем область прокрутки целиком: виртуальный список сохраняет
    штатные координаты строк, включая переходы далеко вниз по плейлисту. */
@@ -476,7 +478,7 @@ html.sd-tracks main [data-testid="tracklist-row"] > [aria-colindex="1"] button {
   height: 44px !important;
   align-items: center;
   justify-content: center;
-  color: var(--sd-accent) !important;
+  color: var(--sd-highlight, var(--sd-accent)) !important;
   padding: 0 !important;
 }
 html.sd-tracks main [data-testid="tracklist-row"] > [aria-colindex="1"] button svg { width: 26px !important; height: 26px !important; }
@@ -544,7 +546,7 @@ button[data-encore-id="chip"] span[class*="legacy-chip__inner"] {
 }
 button[data-encore-id="chip"][aria-checked="true"] span[class*="legacy-chip__inner"] {
   background-color: var(--sd-accent) !important;
-  color: #04150b !important;
+  color: var(--sd-ink, #04150b) !important;
 }
 
 /* ---------------- отзывчивость / тактильность (v1.72) ---------------- */
@@ -812,7 +814,7 @@ html.sd-npv-open .sd-fig-heart {
   -webkit-tap-highlight-color: transparent;
 }
 html.sd-npv-open .sd-fig-heart:active { transform: translateY(-50%) scale(0.88); }
-html.sd-npv-open .sd-fig-heart.sd-liked { color: var(--sd-accent); }
+html.sd-npv-open .sd-fig-heart.sd-liked { color: var(--sd-highlight, var(--sd-accent)); }
 
 /* Выравнивание названия и шкалы по левому краю. */
 html.sd-npv-open .sd-fig-title {
@@ -834,7 +836,7 @@ html.sd-npv-open .sd-fig-title span { text-align: left !important; }
 
 /* v2.03: индикация активных shuffle / repeat */
 html.sd-npv-open .sd-fig-btn { position: relative; }
-html.sd-npv-open .sd-fig-btn.sd-on { color: var(--sd-accent); }
+html.sd-npv-open .sd-fig-btn.sd-on { color: var(--sd-highlight, var(--sd-accent)); }
 html.sd-npv-open .sd-fig-btn.sd-one::after {
   content: '1';
   position: absolute;
@@ -843,7 +845,7 @@ html.sd-npv-open .sd-fig-btn.sd-one::after {
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
-  color: var(--sd-accent);
+  color: var(--sd-highlight, var(--sd-accent));
 }
 /* v2.03: глобально увеличиваем интерфейс */
 html { font-size: 18px !important; }
@@ -856,7 +858,7 @@ html.sd-npv-open #sd-back-float {
 
 /* Phone touch targets in the 800 CSS pixel desktop viewport. */
 #sd-home-header, #sd-page-header {
-  background: linear-gradient(110deg, var(--sd-tint), #121212 76%);
+  background: linear-gradient(var(--sd-header-shade),var(--sd-header-shade)), linear-gradient(110deg, var(--sd-tint), #121212 76%);
   padding-inline: 26px;
   gap: 12px;
 }
@@ -1033,19 +1035,19 @@ html.sd-npv-open [data-sd-npvmore] button[data-testid="more-button"] {
 html.sd-npv-open [data-sd-npvmore] svg { width: 36px !important; height: 36px !important; }
 html.sd-npv-open .sd-fig-title :is(a,span) { line-height: 1.25 !important; }
 html.sd-npv-open .sd-fig-lyrics-btn { font-size: 14px; min-height: 44px; }
-html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-btn { color: var(--sd-accent); }
+html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-btn { color: var(--sd-highlight, var(--sd-accent)); }
 
 /* Плашка занимает штатное место футера. При смене разметки Spotify
    без полного набора элементов остаётся обычный плеер. */
 [data-testid="now-playing-bar"].sd-mini {
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) 64px 72px 64px !important;
+  grid-template-columns: minmax(0, 1fr) 40px 64px 72px 64px !important;
   grid-template-rows: 1fr !important;
   align-items: center !important;
   gap: 0 !important;
-  padding: 2px 6px 6px 10px !important;
+  padding: 2px 8px 8px 10px !important;
   box-sizing: border-box !important;
-  background: linear-gradient(110deg, var(--sd-surface), #222425 72%) !important;
+  background: linear-gradient(var(--sd-card-shade), var(--sd-card-shade)), linear-gradient(108deg, var(--sd-surface), #17191c 90%) !important;
   border: none !important;
   border-radius: 12px !important;
 }
@@ -1082,9 +1084,9 @@ html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-btn { color: var(--sd-accent); 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sd-mini [data-sd-part="prev"] { grid-area: 1 / 2 !important; }
-.sd-mini [data-sd-part="play"] { grid-area: 1 / 3 !important; }
-.sd-mini [data-sd-part="next"] { grid-area: 1 / 4 !important; }
+.sd-mini [data-sd-part="prev"] { grid-area: 1 / 3 !important; }
+.sd-mini [data-sd-part="play"] { grid-area: 1 / 4 !important; }
+.sd-mini [data-sd-part="next"] { grid-area: 1 / 5 !important; }
 [data-testid="now-playing-bar"].sd-mini :is([data-sd-part="prev"], [data-sd-part="play"], [data-sd-part="next"]) {
   position: static !important;
   display: grid !important;
@@ -1100,8 +1102,8 @@ html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-btn { color: var(--sd-accent); 
   color: white !important;
 }
 [data-testid="now-playing-bar"].sd-mini button[data-sd-part="play"] {
-  color: #101010 !important;
-  background: white !important;
+  color: var(--sd-ink, #101010) !important;
+  background: var(--sd-accent) !important;
 }
 [data-testid="now-playing-bar"].sd-mini button[data-sd-part] svg {
   width: 30px !important;
@@ -1109,11 +1111,12 @@ html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-btn { color: var(--sd-accent); 
 }
 .sd-mini [data-sd-part="seek"] {
   position: absolute !important;
-  inset: auto 12px -3px !important;
+  inset: auto 12px 0 !important;
+  opacity: 0;
   width: auto !important;
   min-width: 0 !important;
   max-width: none !important;
-  height: 18px !important;
+  height: 14px !important;
   display: flex !important;
   align-items: center !important;
   margin: 0 !important;
@@ -1177,7 +1180,7 @@ html.sd-tracks main [data-testid="tracklist-row"] [aria-colindex="2"] :is([data-
   overflow: auto;
   overscroll-behavior: contain;
   box-sizing: border-box;
-  background: linear-gradient(160deg, var(--sd-tint), #151516 65%);
+  background: linear-gradient(var(--sd-header-shade),var(--sd-header-shade)), linear-gradient(160deg, var(--sd-tint), #151516 65%);
   color: white;
   padding: 0;
   border: 0;
@@ -1224,7 +1227,7 @@ html.sd-tracks main [data-testid="tracklist-row"] [aria-colindex="2"] :is([data-
 #sd-palette .sd-actions button, #sd-error-overlay button { border-radius: 999px; }
 #sd-palette .sd-actions button:last-child, #sd-error-overlay button:first-of-type {
   background: var(--sd-accent);
-  color: #101113;
+  color: var(--sd-ink, #101113);
 }
 #sd-palette button:active, #sd-home-header .sd-theme-button:active { opacity: .75; }
 #sd-error-overlay {
@@ -1250,9 +1253,9 @@ html[data-sd-theme] .sd-fig-fill, html[data-sd-theme] .sd-fig-fill::after {
 }
 html[data-sd-theme] main [data-testid="play-button"] {
   background-color: var(--sd-accent) !important;
-  color: #101113 !important;
+  color: var(--sd-ink, #101113) !important;
 }
-html[data-sd-theme] #sd-bottom-nav button.active svg { color: var(--sd-accent); }
+html[data-sd-theme] #sd-bottom-nav button.active svg { color: var(--sd-highlight, var(--sd-accent)); }
 @media (orientation: landscape) {
   #sd-palette { font-size: 18px; }
   #sd-palette > div { padding: 14px 20px; }
@@ -1263,3 +1266,160 @@ html[data-sd-theme] #sd-bottom-nav button.active svg { color: var(--sd-accent); 
   #sd-palette .sd-actions { margin-top: 14px; }
   #sd-error-overlay { font-size: 17px; gap: 8px; }
 }
+
+/* Редактор пользовательских цветов */
+#sd-palette [hidden] { display: none !important; }
+#sd-palette .sd-custom {
+  width: 100%;
+  margin-top: 16px;
+  min-height: 84px;
+  border-color: #ffffff29;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+#sd-palette .sd-custom[aria-expanded="false"]::before {
+  content: "";
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: conic-gradient(#62ceff, #c4a1ff, #ff88af, #ffba63, #1ed760, #62ceff);
+}
+#sd-palette .sd-custom[aria-expanded="true"] {
+  width: auto;
+  margin: -20px 0 16px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: #ddd;
+  min-height: 68px;
+}
+#sd-palette .sd-slots {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 12px;
+}
+#sd-palette .sd-slots button {
+  padding: 18px 4px;
+  font-size: .9em;
+  background: #141518;
+}
+#sd-palette .sd-slots button::before {
+  content: "";
+  display: block;
+  background: var(--sample);
+  height: 54px;
+  margin: 0 12px 12px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 2px #ffffff38;
+}
+#sd-palette .sd-slots button[aria-pressed="true"] { border-color: white; }
+#sd-palette .sd-slots button[aria-pressed="true"]::after { content: none; }
+#sd-palette .sd-code, #sd-palette .sd-sliders label {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  font-variant-numeric: tabular-nums;
+  min-height: 88px;
+}
+#sd-palette .sd-code { margin: 24px 0 12px; }
+#sd-palette .sd-code input {
+  flex: 1;
+  min-width: 0;
+  background: #0e1014;
+  color: white;
+  font: 600 1.1em monospace;
+  letter-spacing: 2px;
+  border-radius: 16px;
+  border: 2px solid #ffffff36;
+  padding: 18px;
+}
+#sd-palette .sd-sliders input {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  flex: 1;
+  min-width: 0;
+  border-radius: 99px;
+  box-shadow: 0 0 0 2px #ffffff25;
+  touch-action: pan-y;
+}
+#sd-palette .sd-sliders input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  background: #fff;
+  border: 4px solid #19191d;
+  border-radius: 50%;
+  width: 54px;
+  height: 54px;
+  box-shadow: 0 2px 6px #0008;
+}
+#sd-palette .sd-sliders output { width: 3ch; text-align: right; }
+#sd-palette .sd-warning { color: #ffb1b1; font-size: .86em; }
+#sd-palette button:disabled { opacity: .48; }
+@media (orientation: landscape) {
+  #sd-palette .sd-custom { min-height: 48px; margin-top: 10px; }
+  #sd-palette .sd-custom[aria-expanded="true"] { margin: 0; min-height: 44px; }
+  #sd-palette .sd-editor:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 26px; }
+  #sd-palette .sd-sliders { grid-column: 2; grid-row: 1 / 3; }
+  #sd-palette .sd-sliders label, #sd-palette .sd-code { min-height: 48px; margin: 0; gap: 10px; }
+  #sd-palette .sd-sliders input { height: 16px; }
+  #sd-palette .sd-sliders input::-webkit-slider-thumb { width: 32px; height: 32px; }
+  #sd-palette .sd-code input { padding: 8px; }
+  #sd-palette .sd-slots button { padding: 6px 0; }
+  #sd-palette .sd-slots button::before { height: 24px; margin: 4px 8px; }
+}
+
+/* Native seek control stays above the progress line for touch and keyboard use. */
+[data-testid="now-playing-bar"].sd-mini::after {
+  content: "";
+  position: absolute;
+  inset: auto 12px 3px;
+  height: 5px;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--sd-highlight,var(--sd-accent)) calc(100% * var(--sd-progress,0)), #ffffff35 0);
+  pointer-events: none;
+}
+.sd-mini [data-sd-part="seek"]:is(:active,:focus-within) { opacity: 1; }
+.sd-mini:has([data-sd-part="seek"]:is(:active,:focus-within))::after { visibility: hidden; }
+[data-testid="now-playing-bar"].sd-mini::before {
+  content: "";
+  grid-area: 1 / 2;
+  width: 28px;
+  height: 30px;
+  place-self: center;
+  color: var(--sd-highlight,var(--sd-accent));
+  background: linear-gradient(currentColor 0 0) 0 center,
+              linear-gradient(currentColor 0 0) 8px center,
+              linear-gradient(currentColor 0 0) 16px center,
+              linear-gradient(currentColor 0 0) 24px center;
+  background-repeat: no-repeat;
+  background-size: 4px 30%,4px 70%,4px 50%,4px 26%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-testid="now-playing-bar"].sd-mini.sd-playing::before {
+    animation: sd-levels .85s ease-in-out infinite alternate;
+  }
+}
+@keyframes sd-levels {
+  35% { background-size: 4px 68%,4px 38%,4px 95%,4px 54%; }
+  70% { background-size: 4px 24%,4px 100%,4px 35%,4px 72%; }
+  100% { background-size: 4px 72%,4px 45%,4px 82%,4px 20%; }
+}
+.sd-mini [data-sd-part="song"] :is([data-testid="context-item-info"], [data-testid="context-item-info-title"], [data-testid="now-playing-widget-v2-byline"], div:has(a[href*="/track/"])) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  mask-image: none !important;
+}
+.sd-mini [data-sd-part="song"] div:has(a[href*="/track/"]):not(:has(img)) {
+  flex-grow: 1 !important;
+}
+[data-testid="now-playing-bar"].sd-mini [data-sd-part="song"] a[href*="/track/"] {
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  color: white !important;
+}
+.sd-mini:not(:has([data-sd-part="prev"])) { grid-template-columns: minmax(0,1fr) 40px 0 72px 64px !important; }
+.sd-mini:not(:has([data-sd-part="next"])) { grid-template-columns: minmax(0,1fr) 40px 64px 72px 0 !important; }
