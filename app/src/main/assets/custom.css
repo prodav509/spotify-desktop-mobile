@@ -633,7 +633,7 @@ html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-block {
   display: block !important;
   box-sizing: border-box !important;
   margin-top: 22px !important;
-  padding: 0 22px 24px 22px !important;
+  padding: 0 22px 220px 22px !important;
 }
 /* когда открыт текст песни, блок «Сведения» (кредиты) не показываем */
 html.sd-npv-open.sd-fig-lyrics-on .sd-fig-credits { display: none !important; }

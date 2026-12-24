@@ -1780,7 +1780,7 @@ class MainActivity : AppCompatActivity() {
                   var rOn = rOne || rc === 'true';
                   rpB.classList.toggle('sd-on', rOn);
                   rpB.classList.toggle('sd-one', rOne);
-                  rpB.setAttribute('aria-pressed', (rOne || rAll) ? 'true' : 'false');
+                  rpB.setAttribute('aria-pressed', rOn ? 'true' : 'false');
                 }
               }
               function npvUpdate() {

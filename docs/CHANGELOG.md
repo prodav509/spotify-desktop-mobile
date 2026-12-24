@@ -1,7 +1,14 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.06.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.07.
 
+## 2.07 — Lyrics не перекрывается навигацией; фикс ReferenceError
+
+- Причина перекрытия: lyrics-блок заканчивался на 1651, а фиксированная #sd-bottom-nav (top 1557, h 110) его перекрывала; скролл-контейнер упирался в max (scrollTop 81/82).
+- Фикс: `html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-block { padding-bottom: 220px }` → scrollMax 337, текст полностью виден выше навигации.
+- Также найден и исправлен ReferenceError: в sdFigPaint осталась ссылка на удалённую переменную `rAll` (после v2.06) → npvUpdate падал и не навешивал `sd-fig-lyrics-block`/data-sd-npvtitle. Заменено на `rOn`.
+- Проверено: block=true, titleAttr=true, скролл 336/337, текст виден целиком (скрин), repeat-классы снова корректны.
+- versionName 2.07, versionCode 108.
 ## 2.06 — реже перезагрузки, возврат на место, правильный repeat
 
 - Watchdog застрявшей позиции: порог 3.5с→8с, cooldown 15с→120с. Bridge-health: STALE 12с→45с, RECOVERY_COOLDOWN 45с→180с.
