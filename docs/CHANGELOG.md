@@ -1,0 +1,866 @@
+# Changelog — история версий
+
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до snapshot-оптимизаций (v1.91).
+
+# Spotify Desktop for Mobile (Android APK)
+
+## Готовый APK
+
+Собранный файл: **`spotify-desktop-debug.apk`** (5.8 МБ, package `com.spotify.desktop.mobile`, Android 8.0+).
+Версия 1.91 (versionCode 92).
+
+### Установка на телефон
+1. Перекиньте `spotify-desktop-debug.apk` на телефон (USB / облако / мессенджер).
+2. Откройте файл на телефоне и разрешите установку из неизвестных источников.
+3. Или через ADB: `adb install -r spotify-desktop-debug.apk`.
+
+## 1.91 — снимки карточек переживают перезапуск (localStorage)
+
+- sdCapturePageSnap: через 400 мс localStorage['sdPageSnapV1:' + path] = {html, top,
+  x,y,w,h, ts} (TTL 12 ч), храним не более 4 записей (старые удаляются).
+- sdShowPageSnap: если в памяти нет — читает/парсит запись, строит node, кладёт в sdPageSnaps.
+- Проверено: плейлист первый заход 1765 мс, сохранено 233 253 символа; Page.reload →
+  снимок из localStorage на 130 мс, ready 1762, снят 1880 мс.
+
+## 1.88–1.90 — ранний CSS + мгновенное скрытие «Показать все» после снимка
+
+- 1.88: `earlyCssScript()` — custom.css JSON-экранируется и добавляется префиксом к
+  document-start скрипту: `<style id=spotify-desktop-custom-css>` появляется сразу,
+  а не в onPageFinished (меньше FOUC/reflow). Проверено: style есть, 9669 симв.,
+  cssRules 56; снимок 84 мс, ready 3050.
+- 1.89: sdHideHomeSnap вызывает window.__sdNpvUpdate (после снятия снимка — контент
+  готов), чтобы «Показать все» скрывались сразу. Оказалось: вызов попадал на тик
+  npvTick!==0 (скан раз в 4 тика) → hiddenAt 5554 при ready 3239.
+- 1.90: `window.__sdNpvUpdate = function(){ npvTick = 3; npvUpdate(); }` — форс скана.
+  Проверено: seen 84, ready 2829, snapGone 3147, hiddenAt 3149 (через 2 мс после снятия).
+
+## 1.87 — меньше фонового чтения DOM/парсинга (идеи субагента)
+
+- isErrPage: early-exit `if (document.body.children.length > 8) return false;` до чтения
+  body.textContent (200+ КБ); check больше не читает textContent второй раз — сброс
+  флагов при readyState complete и body.children.length > 8. (Норма: 28 детей.)
+- send: localStorage.setItem('spotifyDesktopLast') только когда title+artist изменились
+  (window.__sdLastKey), а не каждую секунду.
+- JSON.parse сохранённых снимков (sdHomeSnapV1 + sdLibSnapV1 ~819 КБ) вынесен из
+  старта в requestIdleCallback(timeout 2000) (fallback setTimeout 1500):
+  sdParseSavedHomeSnap/sdParseSavedLibSnap; в show-функциях вызываются лениво.
+- Проверено: после установки снимок Главной из localStorage на 55 мс, ready 2862 мс;
+  __spotifyDesktopSendState() отрабатывает.
+
+## 1.86 — фикс ready-условий снимков (клон матчил сам себя) + скрытие слоя при смене пути
+
+- Найдено субагентом: `document.querySelectorAll('main [data-testid="tracklist-row"]')`
+  и т.п. считали и живой DOM, и клон внутри #sd-lib-snap/#sd-page-snap (слой в
+  documentElement, клон содержит <main>) → «готовность» ложна сразу.
+  Подтверждено: на 105 мс snap=true, document rows=39 (клон), document.body rows=0.
+- Фикс: ready/capture проверки теперь через document.body.querySelector(All)(...) —
+  клон вне body. Плюс sdSnapFor (путь слоя) и в sdOnHistChange:
+  `if (sdSnapLayer && sdSnapFor !== np) sdHideHomeSnap();` — слой снимается при уходе.
+- Проверено: Медиатека — снимок на 159 мс, body-rows 0 → 19 на 1879 мс, слой снят
+  ровно на 1879 мс (раньше ложно «готово» на 105–160 мс).
+  Быстрый уход: снимок на 91 мс → клик «Поиск» → слой исчез через 8 мс (было бы до 6 с).
+- Идеи субагента на будущее: idle-гидратация localStorage, ранний viewport/CSS
+  (FOUC), разгрузить send/check/npvUpdate, :has→классы.
+
+## 1.85 — снимок Медиатеки тоже переживает перезапуск
+
+- localStorage['sdLibSnapV1'] = {html, top, x,y,w,h, ts} (TTL 12 ч), ~227 629 символов.
+  Сохранение через 400 мс после capture; чтение при старте в sdSavedLibSnap;
+  sdShowLibSnap гидрирует узел из html, как для Главной.
+- Проверено: дом → Медиатека → дом (lib:true, saved 227629) → Page.reload →
+  закрыл панель → клик «Медиатека»: снимок на 140 мс, ready 141, снят на 541 мс.
+- localStorage сейчас: sdHomeSnapV1 681231 + sdLibSnapV1 227629 символов.
+
+## 1.84 — снимок Главной переживает перезапуск (localStorage)
+
+- В sdCaptureHomeSnap после клона (через 400 мс, в setTimeout) сохраняется
+  localStorage['sdHomeSnapV1'] = {html: node.outerHTML, top, x,y,w,h, ts}; TTL 12 ч.
+  Размер ~673 КБ.
+- При старте скрипт читает запись (если свежая) в sdSavedHomeSnap; sdShowHomeSnap
+  при отсутствии sdHomeSnap парсит html в div и берёт firstElementChild, затем как обычно.
+- Проверено: дом → search (сохранено 673648 симв.) → Page.reload → close панели →
+  клик «Главная»: снимок из localStorage на 77 мс (React готов только на 3866 мс),
+  снят на 4132 мс. Т.е. после перезапуска первый заход на Главную тоже мгновенный.
+
+## 1.83 — откат CV на playlist/album-страницах (v1.82 не дал выигрыша)
+
+- Пробовал `content-visibility:auto` на section[data-testid="playlist-page"|"album-page"]:
+  Медиатека 1694 мс (было 1499–1606) — без выигрыша; плейлист 1378 (до 1655) — спорно;
+  A/B на разных страницах: альбом без CV 1122, плейлист с CV 1547 — не сравнить.
+- Откатил CSS-блок v1.82. Оставил CV только на полках Главной (там честный A/B 1300 vs 1608).
+
+## 1.81 — snapshot-кэш для карточек /album/… и /playlist/…
+
+- sdPageSnaps: map path → snapshot (до 3, вытеснение старых). Capture при уходе
+  (history-хук), show при возврате — слой #sd-page-snap.
+- Готовность: main [data-testid="album-page" | "playlist-page"] + tracklist-row > 0.
+  Capture только для этих путей (sdIsCardPath) и при наличии строк.
+- Проверено: дом → плейлист (первый заход 1655 мс) → дом (pages:["/playlist/0P72…"]) →
+  тот же плейлист: слой на 133 мс, ready 134, снят на 1534 мс.
+  __sdSnapDbg показывает pages.
+
+## 1.80 — snapshot и для «Медиатеки» (/collection/tracks)
+
+- Замер: Поиск открывается 433 мс, Медиатека — 1456 мс (её и добавил).
+- sdLibSnap: capture при уходе с /collection/tracks, show при возврате (history-хук v1.78),
+  слой #sd-lib-snap. Готовность: main [data-testid="playlist-page"] + есть
+  [data-testid="tracklist-row"] (без условия про placeholder — он остаётся в DOM:
+  2 шт. с высотами 0 и 29064, из-за него первый вариант не сохранял снимок).
+- Проверено: первый заход 1606 мс → домой (lib:true) → второй заход:
+  слой на 163 мс, ready 164, снят на 1239 мс. __sdSnapDbg теперь показывает и lib.
+
+## 1.79 — убраны layout-forcing innerText из периодических функций
+
+- Профиль простоя показал isErrPage/check (innerText каждые 2 с по всему DOM),
+  npvUpdate (innerText у бара), seeAll (innerText у кнопок) и детект рекламы
+  (barNode.innerText каждую 1 с) — все они форсили layout.
+- Заменил на `textContent` (не форсит layout): isErrPage, check, «Играет здесь»,
+  seeAll, barText для рекламы. Проверено: детектор ошибок работает (на /search
+  после подмены textContent появился оверлей, после восстановления исчез;
+  на / — редирект на /search).
+- Idle 5 с: ScriptDuration 0.442→0.307–0.32 с; Task 1.05–1.32 (шумит от фоновых
+  анимаций/прогресса), RecalcStyle 0.018–0.089.
+
+## 1.78 — snapshot также при уходе в карточку и возврате «Назад»
+
+- Обёрнуты history.pushState/replaceState + слушатель window popstate → sdOnHistChange:
+  уход с '/' → sdCaptureHomeSnap(true); возврат на '/' → sdShowHomeSnap(true).
+  Функциям добавлен параметр force — после смены URL проверка pathname иначе выходила.
+- Spotify-роутер сам оборачивает history после нас (текущий history.pushState — его минифиц.
+  функция), но наша обёртка остаётся в цепочке: после клика по карточке __sdSnapDbg.hist
+  обновился, has стал true — снимок сохранён.
+- Тест: Главная → клик по плейлисту (pushState) → has:true → history.back() →
+  снимок показан (2686 мс после back — путь тоже сменился только тогда, страница
+  плейлиста ещё рендерилась), снят на 3344 мс.
+- __sdSnapDbg теперь возвращает и hist.
+
+## 1.77 — мгновенный возврат на Главную: snapshot-слой поверх скелетонов
+
+- При уходе с Главной по нашим вкладкам (Поиск/Медиатека) сохраняется deep-клон
+  скролл-контейнера (main.parentElement.parentElement, overflowY scroll) + scrollTop
+  + rect main (клон 18 мс, вставка 2 мс).
+- При клике «Главная» до SPA-перехода: fixed-слой #sd-home-snap (z 400, pointer-events:none,
+  ровно по rect main) с клоном — пользователь сразу видит прошлую Главную, а не скелетоны.
+- Снятие: setInterval 80 мс — pathname '/', есть main [data-testid="home-page"],
+  нет [data-testid="skeleton-shortcut"], в textContent есть «Слушаем дальше»; либо 6 c.
+- Замеры: snapshot появляется 40–52 мс после клика; React готов 1539–1725 мс;
+  слой снимается 1816–1929 мс. (Иногда React успевает к 300 мс — тогда снимок сразу снимается.)
+- window.__sdSnapDbg() — отладочный хук {has, layer, x}.
+- Осторожно: снимок — только визуал (pointer-events:none); интерактивен реальный слой.
+
+## 1.76 — долгая загрузка Главной: content-visibility + дешёвый markActive
+
+- Замер перехода Поиск→Главная: до 1845–2448 мс (innerText-поллинг), long tasks
+  377,1285,97,389… мс; новых сетевых ресурсов 0 → тормозит React-рендер, не сеть.
+  Профиль: чанк 254 (skeleton/shimmer) 307 мс self, vendor ~371, наша markActive 63 мс
+  + getBoundingClientRect 89 (из-за innerText).
+- `custom.css`: `main section[data-testid="component-shelf"] { content-visibility:auto;
+  contain-intrinsic-size:auto 300px }` — полки вне экрана не верстаются/рисуются.
+  A/B (одинаковый textContent-поллинг): CV ON 1300 мс vs OFF 1608 мс (−19%).
+  После установки: 1486–1586 мс. Скролл-контейнер: scrollHeight 3727 → 16526 после
+  прокрутки вниз — секции отрисовываются, догрузка работает.
+- markActive: textContent вместо innerText (не форсит layout), чипы сканируются один раз
+  до успеха (сбрасывается при смене пути), classList.toggle только при изменении.
+  В профиле перехода markActive пропал из топа (было 63 мс/3 с).
+- Проверено: отключение всех CSS-анимаций не ускоряет (1373 vs 1418 мс);
+  116 «running» анимаций — одноразовые fade стрелок карусели, не трогаем.
+- ОСТАЁТСЯ: long tasks 882/497 мс — React-рендер карточек Spotify; цель активна.
+- Раунд 2 (разбор стоимости перехода): Task 1.575 с = Script 1.091 + RecalcStyle
+  0.374 (106 пересчётов) + Layout 0.053. Отключение :has через CSSOM — Recalc 0.374→0.241,
+  Script не меняется (1.085), но 129 правил с :has в основном Spotify-шные.
+  display:none на все полки → hit 1138 мс (против ~1300–1500) — значит React-создание
+  карточек (~1.1 с) главное; скрывать контент нельзя. Скриншот при CV: видимые карточки
+  с картинками; счётчик «visible images» обманывает из-за пропущенных CV-секций.
+
+## 1.75 — оптимизация под 60 Гц и энергосбережение (low_power снова включён)
+
+- Энергосбережение возвращено: `settings put global low_power 1` → mSettingBatterySaverEnabled=true.
+- CSS: убран `background-attachment: fixed` (градиент не перерисовывается при скролле),
+  уменьшен blur тени nav (24px→12px), убран `filter: drop-shadow` у активной иконки,
+  отключён `scroll-behavior: smooth` (auto).
+- JS: markActive 800→1200 мс, npvUpdate 700→1200 мс; тяжёлый проход querySelectorAll
+  «Показать все» теперь раз в 4 тика (≈4.8 с). visibility-guard оставлен.
+- Замер под включённым энергосбережением: тап по «Медиатеке» pointerdown→up 21 мс,
+  up→click 29 мс; path сразу /collection/tracks; страница отрисовалась.
+  (До оптимизации под савером up→click был 101 мс.)
+- Напоминание: при 16% заряда савер может включаться снова сам — проверять
+  `settings get global low_power`.
+
+## 1.74 — скорость: вкладки без перезагрузки (SPA), разгрузка интервалов
+
+### Заметка: «задержки при кликах» 24.12 вечером — режим энергосбережения
+
+- Замер CDP touch на карточке: pointerdown→pointerup 22 мс, click через 101 мс;
+  CPU-профиль 5.9 с: busy ~4–5%, long tasks 0 — JS/наши интервалы не причина.
+- Причина на телефоне: `low_power=1`, `mSettingBatterySaverEnabled=true` (батарея 16%),
+  экран 60 Гц вместо 120. Выключено: `adb shell settings put global low_power 0`
+  (проверено: mSettingBatterySaverEnabled=false) → pointerup→click 4 мс, переход по
+  «Главной» сразу. Если заряд снова упадёт, One UI может опять включить экономию энергии
+  (Настройки → Уход за устройством → Батарея → Экономия энергии) — тогда задержки вернутся.
+- `peak_refresh_rate/min_refresh_rate` 120 не переключили режим Samsung (остался 60 Гц),
+  настройки удалены.
+
+- Нижние вкладки «Поиск» и «Медиатека» теперь без полной навигации:
+  `history.pushState({}, '', '/search' | '/collection/tracks')` +
+  `window.dispatchEvent(new PopStateEvent('popstate'))`; markActive через 60/500 мс.
+  Раньше были `location.href` (полная загрузка — секунды).
+- Проверено: клик «Медиатека» — 19 мс, «Поиск» — 8 мс; path меняется сразу;
+  контент переключился (search: hasSearch true / hasLib false), active-вкладка обновляется,
+  main 768×1326, scrollWidth 800. (Раньше SPA ломал layout из-за zoom 1.1 — теперь zoom убран.)
+- Разгрузка: npvUpdate 500→700 мс, markActive 700→800 мс, обе функции пропускают работу
+  при `document.visibilityState === 'hidden'`.
+
+## 1.73 — шапка/главный экран были шире экрана: убран html zoom 1.1
+
+- Причина: `html { zoom:1.1 }` растягивал layout до 880 CSS при visualViewport 800 →
+  шапка и nav (100vw=880) обрезались справа (аватар/«Медиатека»), main 845,
+  documentElement.scrollWidth 893 → горизонтальный ползунок.
+- Фикс: убран `zoom:1.1`; добавлен `html { overflow-x:hidden !important }`
+  (раньше hidden был только у body).
+- Проверено v1.73: innerWidth 800, visualViewport 800, clientWidth 800, scrollWidth 800,
+  body 800, header [0,0,800×72], nav [0,1495,800×64], main 768, zoom 1,
+  аватар 744..780 — всё внутри экрана. Скриншот Главной чистый.
+
+## 1.72 — отзывчивость/тактильность интерфейса
+
+- `touch-action: manipulation` на button/a/[role=button]; `scroll-behavior: smooth`,
+  `-webkit-overflow-scrolling: touch`, `overscroll-behavior: contain` для main/скроллеров.
+- Нажатия: `#sd-bottom-nav button:active { scale .88; opacity .75 }`, чипы scale .94,
+  main a/button opacity .72, кнопки плеера scale .92; transitions .1–.18s.
+- `user-select: none` для nav и чипов; активная вкладка — лёгкий drop-shadow на svg.
+- Типографика через clamp: main h2 `clamp(17px, 2.3vw, 20px)` (стало 18.4px),
+  приветствие `clamp(19px, 2.6vw, 22px)` (20.8px при 800 CSS).
+- `@media (prefers-reduced-motion: reduce)` — transition/animation 0.01ms.
+- Проверено computed: nav transition color .18s/transform .12s/opacity .12s,
+  chip transform .12s, bar transform .1s, touchAction manipulation.
+
+## 1.71 — Figma-визуал: выбранный чип зелёный
+
+- CSS: `button[data-encore-id="chip"][aria-checked="true"] span[class*="legacy-chip__inner"]`
+  → background #1ed760, color #04150b, border-radius 999px (у невыбранных — как было).
+- Проверено: чип «Все» стал rgb(30,215,96) с тёмным текстом rgb(4,21,11);
+  Главная после установки: чипы, секции «Любимые исполнители», «Слушаем дальше?», «Недавние».
+
+## 1.70 — детектор ошибок Spotify + авто-ретрай + ручная кнопка «Повторить»
+
+- Детектор `isErrPage()`: document.readyState complete, innerText <= 400 и совпадает с
+  upstream request timeout / 502/503/504 / Gateway Timeout / Service Unavailable.
+- При ошибке: html.sd-error (CSS прячет #sd-bottom-nav и #sd-home-header), оверлей
+  #sd-error-overlay (чёрный, по центру): «Spotify временно недоступен», строка
+  «Сервер Spotify не ответил. Пробую снова через N с…», кнопка «Повторить».
+- Авто-ретрай: таймер 15 c с обратным отсчётом (setInterval 500 ms). По истечении:
+  путь `/` → location.replace('/search') (и сразу при первом обнаружении 504 на `/`,
+  guard sd504r); другой путь → location.reload().
+- Ручной ретрай: клик по кнопке → doRetry() сразу.
+- После успешной загрузки (innerText > 200) — hideErr(), сброс sd504r и sdRetryN.
+- Проверено (подмена body.innerText = 'upstream request timeout'): overlay есть,
+  sub «…через 14 с…», кнопка есть, nav display none, header none.
+  После разблокировки: оверлей снят (ui-v170-error-overlay-awake.png), клик «Повторить»
+  → /search перезагрузился, overlay исчез, avatar:true, трек играет.
+
+## 1.69 — «забаговалось»: 504 Spotify на `/` + ложный офлайн-баннер
+
+- 24.12.2026 днём приложение выглядело сломанным (обрезанная шапка, пустой экран):
+  document-навигация на https://open.spotify.com/ отдавала 504 text/plain «upstream request timeout»
+  от envoy, при этом fetch('/') = 200 (HTML), /search document = 200.
+  Обошёл: при тексте «upstream request timeout» на пути `/` скрипт делает
+  location.replace('https://open.spotify.com/search') (sessionStorage sd504r), затем SPA-клик
+  «Главная» открывает `/` уже без document-запроса. Проверено: после установки v1.69
+  сам ушёл на /search, загрузился, клик «Главная» → path / с контентом.
+- navigator.onLine при VPN бывал false при рабочей сети → баннер «Нет сети» показывался ложно.
+  Теперь offlineUpdate сначала делает fetch(location.origin + '/favicon.ico?sdping=...'),
+  баннер только если запрос реально не прошёл (таймаут 3.5 c); online-событие тоже пробует.
+  Проверено: online:true, banner display none, scale 0.48, vh 1588.
+- Также включена и спарена беспроводная отладка (adb по Wi‑Fi, 192.168.0.100), USB не нужен.
+
+## 1.66–1.68 — пустота под навигацией в Now Playing (высота nav)
+
+- v1.66: в place() при sd-npv-open nav ставился по низу экрана — bottomGap 7.
+- v1.67: формула (vh−70)/z → bottomGap 0, но между баром (1478) и nav (1518) осталась
+  полоса 40px с просвечивающим контентом.
+- v1.68: в npv-режиме nav растянута: top=(vh−110)/z, height=100px CSS (→110 rect) —
+  nav [0,1478,880×110], gap до бара 0, bottomGap 0; под баром сразу навигация.
+
+## 1.63–1.65 — нижняя навигация видна и в Now Playing; откат 100dvh
+
+- v1.63: убрано `html.sd-npv-open #sd-bottom-nav { display:none }` — навигация снова
+  display:flex в Now Playing.
+- v1.64: `#sd-bottom-nav { z-index:2147483647 !important }` (был 2147483646, оверлей
+  z-index max перекрывал nav).
+- v1.65: убран `min-height:100dvh` — после reload vh 1588 а dvh-грид оставался 1747,
+  из-за чего nav уезжал на 1644 ниже экрана, а бар обрезался. Без dvh: vh 1588,
+  bar [9,1379,862×99], nav [0,1485,880×70] (display flex, z max) — видны в Now Playing.
+- Увы, «пустота снизу» при scale 0.436/vh 1747 (дрейф) снова возможна — dvh-фикс откатан.
+- ЗУМ: остаётся. Причина похожа на Chrome shrink-to-fit: `html{zoom:1.1}` делает
+  контент 880 CSS > meta-width 800 → scale 0.48×800/880 = 0.436. Ещё не побеждено.
+
+## 1.60–1.62 — вернули «Очередь» и панель устройств
+
+- Причина: `div:has(> aside:not([data-testid="now-playing-bar"])) { display:none }` скрывал ВСЮ
+  правую панель, поэтому Очередь/Connect не показывались.
+- v1.60: монитор обобщён — следит за `aside:not([data-testid="now-playing-bar"])` и
+  `aria-hidden` её предка; при открытии любой панели ставит html.sd-npv-open, вешает
+  `.sd-panel-anc` (overflow visible, z-index 100) на предков; CSS-оверлей теперь
+  `html.sd-npv-open body div:has(> aside:not([data-testid="now-playing-bar"]))`.
+  Проверено: Очередь открылась (10 предков, aside 800×1588), текст «Очередь · Сейчас играет…».
+- v1.61: `html.sd-npv-open aside:not([data-testid="now-playing-bar"]) { width:100%; max-width:none; flex:1 1 100% }`
+  — панель Connect была 315 px, стала 800; очередь была 583 → тоже 800.
+  Проверено: «Connect · Этот браузер · KOSHMARJK-PC · Web Player (Chrome)»;
+  кнопка «Закрыть» переключает на Now Playing.
+- v1.62: `window.__sdPlaceNav = place`; npvUpdate при смене open/close вызывает place()
+  (+300/+800ms) — после закрытия npv nav встаёт под бар (1644 после бара 1538).
+- ОСТАЁТСЯ: скачки scale/высоты при переходах (grid остаётся 1747 после закрытия npv,
+  vh 1588) — zoom/дрейф ещё не побеждён; в v1.62 после close main 1503, бар 1538.
+
+## 1.59 — настоящий фикс пустоты снизу: grid на 100dvh (относительные единицы)
+
+- Проблема была не в масштабе: при vh 1747–1773 (scale 0.436) grid оставался высотой 1588,
+  бар заканчивался на 1478/1637, а под nav оставалась пустота.
+- Фикс в `custom.css`: `div:has(> div > .main-view-container) { min-height: 100dvh !important }`
+  — grid растягивается на видимую высоту; row now-playing-bar / main тянутся; nav в `place()`
+  привязан к бару.
+- Проверено v1.59 после установки (vh 1773, scale 0.43): grid [0,0,880,1747], main 1503,
+  bar [9,1538,862×99], nav [7,1644,880×70] — внизу контент, пустоты нет.
+- Ширины по-прежнему относительные: main 100%, header/nav 100vw (без px-капов).
+
+## 1.58 — рекламный режим: полное выключение звука рекламы
+
+- Пустота снизу: после моего CDP-теста `Emulation.setPageScaleFactor(0.9)` масштаб остался
+  0.43 (вместо начального 0.48) → vh 1773; nav уже был привязан к бару (1485), а внизу
+  оставалось 218px пустоты. Сбросил масштаб на 0.48 → vh 1588, nav 1485, бар до 1478 —
+  пустота ушла (после reload/установки масштаб возвращается к initial-scale 0.480).
+- Рекламный режим (JS-монитор `playbackMonitorScript`): isAd = в now-playing bar есть
+  текст «Объявление». При рекламе, если mute-кнопка в состоянии «Выключить звук» —
+  кликаем её и ставим `window.__spotifyAdMuted = true`. После рекламы, если мы сами
+  мьютили и кнопка теперь «Включить звук» — кликаем обратно. Чужой mute не трогаем.
+  В state добавлено поле isAd.
+- Проверено симуляцией: вставили в бар прозрачный span «Объявление» → через тик
+  монитора `__spotifyAdMuted=true`, aria-label кнопки «Включить звук» (звук выключен);
+  после удаления → `__spotifyAdMuted=false`, «Выключить звук» (звук вернулся).
+  На реальной рекламной паузе пока не проверялось.
+
+## 1.55–1.57 — баг «дыра под плеером»: nav привязан к бару
+
+- Симптом (скрин ui-bug-now.png): после изменения масштаба vh стал 1772 вместо 1588;
+  nav, считавшийся от visualViewport, уехал на 1669, бар кончался на 1478 → провал 191px.
+  main при этом был y=-202 (внутренний скролл).
+- v1.55: пробовали `maximum-scale=1.0, user-scalable=no` — innerWidth стал 800, всё съехало
+  на 40px влево; откачено в v1.56 к `maximum-scale=3.0, user-scalable=yes`.
+- v1.57 (фикс): `place()` всегда ставит nav на `(barRect.bottom + 7) / zoom`; формула от
+  visualViewport — только fallback если бара нет.
+  Проверено: normal vh 1588 navY 1485 (barBottom 1478); Emulation.setPageScaleFactor(0.9)
+  → vh 847, navY всё равно 1485 (top 1349.92px) — привязан к бару.
+
+## 1.54 — полная адаптивная ширина (100% / 100vw) + найден корень обрезки
+
+- Причина обрезки слева на широкой ширине: мы скрывали `nav`, но не её обёртку
+  `div.nWqHVdNL4CdxyvxYNFI8` (left-sidebar) — она оставалась 79×1344 с чёрным фоном и
+  z-index 4 и перекрывала левую полосу контента (в точке (70,y) был этот div, а не h2).
+  Фикс: `div:has(> nav) { display:none !important; }` — после него full width чистый.
+- Убраны фиксированные px-капы: `main { width:100%; max-width:none; margin:0 }`,
+  `#sd-home-header { width:100vw }`, `#sd-bottom-nav { width:100vw }` — адаптивно под
+  любую ширину устройства. Шрифты/высоты остались в px.
+- Проверено v1.54 (после перезагрузки и закрытия npv): innerWidth 893, main [18,26,845×1344],
+  hdr [7,0,880×79], nav [7,1485,880×70], h2 x=62, navwrap display:none.
+  Home: 4 колонки карточек, плитки 2 колонки, ничего не обрезано. Search: main [18,70,845×1300],
+  2 большие колонки карточек — ок. Поля-пустоты по краям ушли.
+
+## 1.52–1.53 — рабочая ширина 510 + фиксы «пустот» (промежуточный этап)
+
+- v1.51 (viewport 440) провалилась: innerWidth оставался 893 (min-width контента), а
+  visualViewport 440 → всё огромное и обрезанное. Откат `DESKTOP_WIDTH` 800 в v1.52.
+- v1.52: `html.sd-npv-open #sd-home-header { display:none }` — шапка «Доброй ночи» больше
+  не наезжает на полноэкранный Now Playing.
+- Подбор ширины CDP-ом с reload: 440/480/500/510 работают (main 528/550/561, без обрезки),
+  520 ломается (main [548,26,572×416]) и 845 обрезает контент слева (scrollX=0 — не скролл).
+- v1.53: main max-width 380 → **510**, `#sd-home-header` и `#sd-bottom-nav` тоже 510.
+  Итог: main [160,26,561×1344], hdr [166,0,561×79], nav [166,1485,561×70], h2 x=204 —
+  контент стал заметно шире (было 418), поля уменьшились.
+- Now Playing при 510: npv [0,0,800×1588], шапка скрыта, бар 862×99.
+
+## 1.51 — пересборка раскладки под полную ширину (отклонено)
+
+- Причина узости: при viewport 800 CSS и `main{max-width:380}` контент занимал ~половину.
+- Решение: `DESKTOP_WIDTH` 800 → **440** (meta viewport `width=440, initial-scale=0.93…`),
+  т.е. CSS-viewport как Figma-фрейм 440×956; при `html{zoom:1.1}` innerWidth станет ~484,
+  и тот же контент (main 380→max-width:none) займёт почти всю ширину.
+  `#sd-home-header` и `#sd-bottom-nav` — `width:100vw`.
+- Это меняет CSS-брейкпоинты Spotify (440 < 800): возможны другие классы/медиа-запросы —
+  после установки надо проверить и доправить селекторы. Пока НЕ проверялось на устройстве.
+
+## 1.48–1.50 — почему узко по центру: эксперименты с шириной (откат к 380)
+
+- Узость из-за `main { max-width:380px; margin:auto }` (эмуляция Figma-фрейма 440×956),
+  header/nav тоже 380. На экране 880 CSS это ~половина ширины.
+- Пробовали снять max-width: main 845, hdr/nav 880 → после чистого reload контент
+  обрезан слева («ушаем дальше?», «ONSTER»), h2 x=62 — внутренний баг вёрстки Spotify
+  на широкой ширине.
+- Пробовали 520: после закрытия Now Playing main стал [548,26,572×416], экран перекошен,
+  огромные пустоты, nav уехал. Не годится.
+- Откатили к 380 (v1.50, versionCode 51): main [231,26,418×1344], hdr/nav 418,
+  h2 x=275 «Слушаем дальше?» — как в рабочих v1.44–1.47.
+
+## 1.46–1.47 — центральные элементы Home как в Figma-референсе
+
+- Шорткаты: снова 2 колонки (grid-template-columns: 1fr 1fr), показываем 6 плиток
+  (nth-child(n+7) display:none), расположение 2×3 — как «Trending Hits / Stranger Things…»
+  в референсе. Замер: grid [275,240,330×176], cols «146px 146px», видимых 6.
+- Названия плиток: p → font-size 11px, white-space nowrap, overflow hidden,
+  text-overflow ellipsis, max-width 97px. Проверка: Hatsune Miku 70/70, Любимые треки 85/85,
+  Gd songs (2) 63/63, Ironmouse 55/55, SQWOZ BAB 66/66 — целиком; «капустные девочки»
+  97/101 — с «…». (Раньше при 14px названия переносились/резались.)
+- Крупные карточки секций остались 2 колонки (169px), заголовки 20px без обрезки.
+- Шапка/приветствие не менялись (пользователь: главное — центральные элементы).
+
+## 1.44–1.45 — доделан Home
+
+- На главной (`html.sd-home`, ставится в markActive при location.pathname === '/') скрыта
+  десктопная строка `[data-testid="global-nav-bar"]`; `main { padding-top:84px }`.
+- Инжектится fixed-шапка `#sd-home-header` (380×72 CSS → 418×79): слева
+  «Доброе утро/Добрый день/Добрый вечер/Доброй ночи» по локальному времени, справа круглый
+  аватар с инициалом из `[data-testid="user-widget-link"]` (сейчас «K»). Раньше аватар
+  был на x=818 за экраном.
+- Строка чипов фильтров (`carousel-scroller` с текстом «Аудиокниги») получает zoom 0.88
+  только через JS (остальные карусели не трогаем): scrollWidth=clientWidth=359, все
+  «Все / Музыка / Подкасты / Аудиокниги» влезают; карточки снова 169px → 2 колонки.
+- Проверено на v1.45 после закрытия npv: open:false, greet «Доброй ночи», hdr [238,0,418×79],
+  sc [[359,359,.88],[1853,380,'']], cardW 169, вкладка home активна.
+
+## 1.42–1.43 — полировка после редизайна
+
+- `main h2 { font-size:20px !important }` + JS-скрытие кнопок «Показать все» в main
+  (цикл в npv-мониторе): заголовки больше не обрезаются — clientWidth == scrollWidth
+  («Слушаем дальше?» 172, «Любимые исполнители» 214, «Недавние» 92).
+- JS-скрытие зелёной строки «Играет здесь: <устройство>» (прямой ребёнок
+  now-playing-bar) — бар стал 99px вместо 132, без обрезанной зелёной плашки.
+- Подсветка активной вкладки нижней навигации (класс .active по location.pathname,
+  markActive каждые 700мс): на главной белая «Главная».
+- Проверено на v1.43: домашняя после закрытия npv — заголовки полные, seeAll display:none,
+  barH 99, navActive home; открытие npv по-прежнему даёт оверлей [0,0,800×1588] с баром поверх.
+
+## 1.41 — управление поверх полноэкранного Now Playing
+
+- Причина, почему бар пропадал: предки npv и бар имели одинаковый z-index 2147483647,
+  а правый столбец в DOM позже → он рисовался сверху. Теперь предки npv `z-index:100`,
+  обёртка бара и сам `[data-testid="now-playing-bar"]` — `z-index:200; position:relative`.
+- Проверено: при `sd-npv-open` бар [9,1346,862×132] виден, `elementFromPoint(420,1412)`
+  внутри бара (`inBar:true`) — кнопки play/next/volume доступны прямо в Now Playing.
+
+## 1.40 — полноэкранный Now Playing
+
+- JS-монитор (document-start, интервал 500мс): ищет `[data-npv-root="true"]` и его предка
+  `[aria-hidden]`. Если `aria-hidden="false"` (штатный «Экран „Сейчас играет“» открыт) —
+  вычисляет `--sd-npv-l/t` (компенсация transform-предка правой колонки; x=871, y=70,
+  делим на zoom 1.1) и `--sd-npv-w/h` (visualViewport / zoom) и ставит `html.sd-npv-open`.
+  При закрытии (aria-hidden=true) класс снимается — main возвращается.
+- CSS `html.sd-npv-open`: обёртка `body div:has(> aside [data-npv-root="true"])` →
+  `display:flex; position:fixed; left:var(--sd-npv-l); top:var(--sd-npv-t); width:var(--sd-npv-w); height:var(--sd-npv-h); z-index:max`;
+  всем div-предкам npv — `overflow:visible; z-index:max`; скрыты main/main-view-container/
+  .BPRPH…/нижняя навигация.
+- Узел НЕ переносится в documentElement (перенос ломал React-делегирование — кнопки
+  внутри npv переставали работать). Вместо этого только CSS + компенсация координат.
+- Проверено: открытие → npv [0,0,800×1588], main скрыт; «Скрыть экран» → cls false,
+  main [418×1267] вернулся; повторный клик по бару → снова 800×1588.
+- Ограничение: в полноэкранном npv нижний now-playing bar перекрыт (управление — только
+  кнопками самого npv / закрыть и пользоваться баром). Поднять бар через z-index не вышло.
+
+## 1.37–1.39 — мобильный редизайн по Figma «Spotify Music App»
+
+- `custom.css`: grid-колонки `0px minmax(0,1fr) 0px`; `nav` и правая `aside`-обёртка скрыты;
+  `main { max-width:380px; margin:auto }` → лента ровно в 2 колонки (как в референсе);
+  фоновый радиальный градиент `#113d2c → #000`; `grid { padding-bottom:100px }`.
+- В `desktopDocumentStartScript` инжектится нижняя таб-панель `#sd-bottom-nav`
+  (Главная / Поиск / Медиатека, SVG-иконки), фиксированная по центру 380×64 CSS.
+  Позиция по `visualViewport.height / zoom − 94` (т.к. `html{zoom:1.1}`, а 100vh=2341 при
+  видимых 1588) + подъём на 30px над системной gesture-полосой.
+- Главная: клик по `button[aria-label="Главная"]` (SPA). Поиск: полная навигация
+  `/search`; Медиатека: `/collection/tracks` (SPA-переход на /search оставлял внутренний
+  layout сдвинутым и обрезанным слева; после полной загрузки всё ровно).
+- Проверено: v1.39 → Поиск открыл «Все остальное» (2 колонки цветных карточек), Главная →
+  path `/`, «Слушаем дальше?». Вкладки видны и кликабельны.
+- Замечено: после перехода на главную Spotify запустил рекламу (0:30, бесплатный аккаунт);
+  при reload воспроизведение иногда продолжается само, иногда встаёт на паузу.
+- Не сделано (следующий шаг): полноэкранный Now Playing. Штатный «Экран „Сейчас играет“»
+  открывается в правом aside `[data-npv-root="true"]` (мы его скрыли). Если перенести
+  обёртку в documentElement и fixed-стилями развернуть — получается полноэкранная
+  обложка/текст, но это отдельная большая доработка.
+
+## 1.34–1.36 — сценарий работает и когда приложение закрыто (холодный старт)
+
+- Проверка force-stop → broadcast play: ресивер просыпается (новый pid), но Android блокирует
+  запуск Activity из фона: `ActivityTaskManager: Background activity launch blocked! … BAL_BLOCK`,
+  `START … MainActivity … result code=102`, `MainActivity … EXITING`.
+- Лечение: `SYSTEM_ALERT_WINDOW` в манифесте + appop `allow` (выдан через adb; это разрешение
+  «Поверх других окон»). После этого: `START … (BAL_ALLOW_SAW_PERMISSION)`, Activity стартует.
+- v1.35 показала вторую проблему: pending-команда забиралась на первом state-сообщении, когда
+  `title` ещё пуст (страница грузится) → toggle уходил в пустоту. В v1.36 условие:
+  pending выполняется только при `state.title.isNotBlank()`.
+- Итог force-stop → broadcast play: 02:14:29 `pending media command=play title=デビルじゃないもん`,
+  02:14:30 `runPlayerCommand: play` → `Пауза`, 2:23, AAudio uid 10323/11572 `started`.
+- Если переустановить приложение и разрешение слетит:
+  `adb shell appops set com.spotify.desktop.mobile SYSTEM_ALERT_WINDOW allow`.
+
+## 1.32–1.33 — Samsung «Режимы и рутины»: управление музыкой из сценариев
+
+- В манифест добавлен статический `<receiver .MediaButtonReceiver>` с
+  `android.intent.action.MEDIA_BUTTON` и legacy intent-filter `MUSIC_PLAYER` +
+  `APP_MUSIC` у MainActivity — после этого «Spotify Desktop» появился в пикере
+  PlayMediaSingleAppPickerActivity (рядом с Яндекс Музыкой, Spotify Premium и т.д.).
+- `MediaButtonReceiver`: KEYCODE_MEDIA_PLAY → `play`, PAUSE/STOP → `pause`,
+  PLAY_PAUSE/HEADSETHOOK → `toggle`, NEXT → `next`, PREVIOUS → `prev`.
+- Если Activity/WebView ещё не готовы — команда кладётся в `PlaybackLink.pendingCommand`,
+  receiver поднимает MainActivity (singleTask), после первого state-сообщения монитора
+  команда исполняется (задержка 900 мс).
+- Доп. action для Tasker/MacroDroid/adb:
+  `adb shell am broadcast -n com.spotify.desktop.mobile/.MediaButtonReceiver -a com.spotify.desktop.mobile.MEDIA_COMMAND --es command play`
+  (команды: play, pause, toggle, next, prev, stop).
+- Проверено через adb-broadcast: play → `Пауза` (AAudio uid 10323/5536 started,
+  позиция 2:04→2:10), pause → `Слушать` 2:12, play → `Пауза` 2:13.
+
+## 1.31 — «онлайн-ощущение»: кэш оболочки + офлайн-баннер
+
+- `settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK` — оболочка/ассеты (HTML/CSS/JS,
+  иконки) берутся из HTTP-кэша WebView, если есть; онлайн — свежие, когда кэша нет.
+- В document-start добавлен offline-баннер: при `navigator.onLine=false` сверху появляется
+  зелёная плашка «Нет сети — интерфейс из кэша, музыка недоступна · <последний трек>»;
+  при возврате сети скрывается. Монитор сохраняет последний трек в
+  `localStorage.spotifyDesktopLast` (`{title, artist}`).
+- Проверено через CDP `Network.emulateNetworkConditions offline`: баннер
+  rect [9,9,862×36], `display:block`, текст с «デビルじゃないもん»; online → display:none.
+  В офлайне Spotify показывает свой экран «Нет интернета», боковые панели остаются из кэша.
+- Сами треки без сети не играют (DRM-поток) — это только кэш оболочки/интерфейса.
+
+## 1.29–1.30 — расследование «холодного старта»
+
+- Проверено: если ничего не играет (после force-stop: `Слушать`, カイコ 0:02, dev:[]), toggle
+  запускает воспроизведение (~2.4 с → `Пауза`, позиция растёт, AAudio started).
+  Выбор другого трека с паузы тоже работает: SPA «Любимые треки» → Play у строки →
+  «デビルじゃないもん» с 0:00, AAudio started.
+- Воспроизведён «застрявший» случай: после «Обновить» во время игры страница показала
+  `play:"Пауза"`, `pos:"-:--"`, `dev:[]`; клики/тоггл не помогали; force-stop→запуск лечил.
+- v1.29: пробовали manualReload→recreate() — дало 3 page-target с рассинхроном состояния
+  (часть видит Web Player (Chrome), часть нет). Откачено в v1.30 обратно на `webView.reload()`.
+  Если «холодный старт» повторяется — нужен точный сценарий (что нажималось до этого).
+
+## 1.28 — перебалансировка раскладки
+
+- Слева: сетка `92px` вместо `72px`, `nav { zoom: 1.2 }` → иконки плейлистов 53 → 63 px.
+- Справа: колонка `236px` вместо `280px` + override инлайнового `width:280px` у обёртки
+  `div:has(> aside:not([data-testid="now-playing-bar"]))`; aside получил `width:100%`.
+  Итог: правая панель 308 → 260 px (вписывается: scrollWidth 236).
+- Main 458 → **484 px** (контентные «слайдеры» чуть крупнее; `overflow-x:hidden` держит innerWidth 880).
+- Нижний бар: `zoom 1.25` (862×99, +4% к 1.26), левый блок трека уменьшен
+  (`now-playing-widget-v2` 150px → фактически 206 px), чтобы кнопкам было просторнее.
+- Проверено после установки: innerWidth 880, main 484, aside 260, bar 862×99, navImg 63.
+
+## 1.27 — шапка + плейлисты (shortcuts) на главной
+
+- В `custom.css` добавлено:
+  `div:has(> div > div > a [data-testid="shortcut-image"]) { grid-template-columns:1fr; margin-top:42px }`
+  и `> :nth-child(n+5) { display:none }`.
+- Итог: сетка shortcut-плиток уходит ниже чипов-фильтров (chipBottom 139, gridY 155–191 —
+  без наложения), одна вертикальная колонка (336 px), видно только 4 плитки из 8
+  (Любимые треки, Hatsune Miku, Gd songs (2), デビルじゃないもん); остальные скрыты.
+- Проверено: после установки toggle запустил «デビルじゃないもん» (AAudio uid 10323/16506 started).
+
+## 1.26 — увеличен нижний now-playing bar
+
+- В `custom.css`: `[data-testid="now-playing-bar"] { zoom: 1.2 !important; }` (остальные
+  правила из 1.25 сохранены). Высота бара 79 → 95 CSS px, кнопка play/pause 35 → 42 px,
+  обложка/шрифты тоже крупнее; скругление 18px сохранено.
+- Проверено: zoom 1.2 применён (`barZoom=1.2`), после перезапуска toggle запускает Play,
+  AAudio uid 10323/15266 `state:started`, «デビルじゃないもん» играет.
+
+## 1.25 — косметика под телефон
+
+- В `custom.css`: скрыты десктопное промо «Установить приложение» (`a[href="/download"]`),
+  `whats-new-feed-button`, `friend-activity-button`; скрыты скроллбары и
+  `LayoutResizer__resize-bar`; обложки/плитки скруглены (`card-image`, `shortcut-image`,
+  `video-card-image` — 12px); now-playing-bar — плавающий скруглённый (18px); фон #050505;
+  остаётся `html { zoom: 1.1; }`.
+- Проверено: `innerWidth=880`, scrollWidth=880, zoom 1.1, 8 CSS-правил применились,
+  аватар на месте; после переустановки toggle снова запускает воспроизведение.
+
+## 1.24 — небольшой zoom + подтверждение фона
+
+- В `custom.css` добавлено `html { zoom: 1.1; }` — чутка крупнее: innerWidth 800→880,
+  scrollWidth 880 (overflow нет), main 416→458. После установки v1.24 Play из паузы
+  заработал сразу (toggle → 1.6 c → «Пауза», позиция пошла, AAudio uid 10323/11378). 
+- **Фон WebView подтверждён на реальном Spotify:** при выключенном экране (`Dozing`) через
+  ~45 c и ~105 c аудио uid 10323 `state:started`, медиа-сессия `PLAYING`, треки сами сменились
+  「カイコ」→「PPPP」, FGS `isForeground=true`, `PARTIAL_WAKE_LOCK SpotifyDesktop:playback`
+  удерживается. (Проверено 01:34–01:36; до этого работало и с экраном, и в фоне.)
+
+## 1.23 — ПОБЕДА: убран X-Requested-With (WebView играет сам)
+
+- **Причина:** Android WebView автоматически добавляет ко всем запросам
+  `X-Requested-With: com.spotify.desktop.mobile`. Chrome этого не делает. Spotify Connect
+  принимал такие команды (HTTP 200 + ack_id), но не доставлял их нашему плееру → `ack_timeout`:
+  локальные pause/next при уже активном WebView работали, а выбор трека/play/transfer — нет.
+- **Фикс:** `androidx.webkit` 1.9.0 → **1.18.0**; в `setupWebView()` перед загрузкой:
+  `ProfileStore.getInstance().getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)`
+  + `profile.addCustomHeader(CustomHeader("X-Requested-With", "", setOf("*")))`
+  + `WebViewCompat.setProfile(webView, Profile.DEFAULT_PROFILE_NAME)` (в 1.18 принимает String-имя).
+  Проверено через CDP `Network.requestWillBeSentExtraInfo`: заголовок стал пустым
+  (`x-requested-with=`), затем команды заработали.
+- **Подтверждено 01:33:** WebView сам играет «テレパシ» 0:19/2:17; AAudio `state:started`
+  u/pid 10323/3248; медиа-сессия PLAYING; `Играет здесь` отсутствует (активен сам WebView);
+  одна page-target. Т.е. выбор трека/transfer теперь работают без ПК.
+- Chrome-фон: после `cmd audio set-ringer-mode NORMAL` и appops Chrome
+  (`CONTROL_AUDIO`, `CONTROL_AUDIO_PARTIAL`, `TAKE_AUDIO_FOCUS` = allow) Chrome играл при
+  выключенном экране >100 c (`mutedState:none`, PLAYING). Раньше в вибрации Samsung глушил
+  Chrome (`mutedState:opControlAudio`).
+
+## Что нового в 1.22 — полный полифилл navigator.mediaSession
+
+- В WebView `navigator.mediaSession` нет; простая заглушка в v1.19 ломала сайт, вероятно из-за
+  `new MediaMetadata(...)`. В v1.22 в document-start добавлен полный полифилл: классы
+  `MediaMetadata` (title/artist/album/artwork) и `MediaSession` (metadata, playbackState,
+  setActionHandler, setPositionState, setMicrophoneActive, add/removeEventListener),
+  `navigator.mediaSession` = object. Страница грузится нормально (аватар, плейлисты).
+- Проверено при активном ПК: `next` с телефона всё равно не переключает ПК, «Этот браузер»
+  в пикере не переводит звук. Главный тест (выбор трека, когда телефон уже активен после
+  переключения с ПК) — ещё не сделан (нужно снова переключить с ПК).
+
+## Что нового в 1.21 — шим window.chrome (не помогло)
+
+- В v1.20 у Chrome проверено наличие `window.chrome` (runtime/loadTimes/csi/app) — в WebView его нет.
+  Добавили такой же шим в document-start. Страница грузится, `window.chrome` = object, но команды
+  по-прежнему не работают: при активном ПК next/клик по треку его не переключают.
+- Chrome DevTools сокет `chrome_devtools_remote` найден и доступен по CDP (json/version,
+  Target.attachToTarget), но `Runtime.evaluate` в его Spotify-вкладке не отвечает (даже после
+  выведения Chrome на передний план) — использовать Chrome как управляемый backend не вышло.
+
+## Что нового в 1.18–1.20 — identity как у Chrome (не помогло)
+
+- Сняли реальные параметры Chrome на телефоне в режиме «Версия для ПК» (локальная
+  HTML-страница через `adb reverse`): UA `Mozilla/5.0 (X11; Linux x86_64) … Chrome/159.0.0.0 …`,
+  `navigator.platform="Linux armv81"`, `maxTouchPoints=5`, `mediaSession=object`, UA-CH:
+  platform Linux, mobile false, x86/64, fullVersion 159.0.8154.112,
+  brands [Google Chrome 159, Not/A)Brand 8, Chromium 159].
+- В v1.18 identity WebView приведена к этим значениям (вместо Windows Chrome 120 / Win32 / touch 0).
+  **Не помогло:** пикер «Этот браузер» с ПК-активным не переключил; при активном ПК
+  `next` и клик по треку с телефона не меняли трек на ПК; phone-remote для PC тоже не работает.
+- В v1.19 пробовали полифилл `navigator.mediaSession` — страница сломалась
+  («Что-то пошло не так. Обнови страницу»), в v1.20 полифилл откачен.
+- Осталось: identity Chrome 159/Linux, `mediaSession` в WebView по-прежнему `undefined`.
+
+## Что нового в 1.17 — откат custom.css, починены очередь/правое меню
+
+- **Убран zoom 1.25** (и вместе с ним все активные правила `custom.css`).
+- **Возвращена правая панель**: раньше `custom.css` делал
+  `aside:not([data-testid="now-playing-bar"]) { display:none }` и `grid-template-columns:72px 1fr 0`
+  — из-за этого кнопка «Очередь» и правая панель («Сейчас играет», очередь, «Об исполнителе»)
+  не работали: панель была принудительно скрыта. Теперь `aside` снова display:block (280 CSS px),
+  main 416 px, `innerWidth=800`, `zoom=1`.
+- Проверено: клик по кнопке «Очередь» открывает правую панель «Очередь | Сейчас играет» со
+  списком треков. `custom.css` теперь содержит только комментарии-предупреждение.
+
+## Что нового в 1.16 — интерфейс +25%
+
+- В `custom.css` добавлено `html { zoom: 1.25; }` поверх полной ширины (main 696 → 870 CSS,
+  innerWidth 800 → 1000). Выглядит крупнее: 3 полные колонки + край 4-й, текст +25%.
+- Проверено: `scrollWidth=1000`, now-playing bar 10..990 — вписывается; overflow-элементы —
+  это только горизонтальные карусели. Zoom 1.4/1.9 признаны корявыми (подрезка), оставлен 1.25.
+
+## Что нового в 1.14–1.15 — починен вход после смены identity
+
+- **Баг:** при переходе `open.spotify.com → accounts.spotify.com` `shouldOverrideUrlLoading`
+  вызывал `applyIdentity(false)` (менял `userAgentString`) прямо посреди навигации — WebView
+  отменял запрос (`net::ERR_ABORTED`) и оставался на open.spotify. Из-за этого после очистки
+  cookies кнопка «Войти» молча ничего не делала (в логах Sequence: `shouldOverride host=accounts`
+  → `applyIdentity(false)` → `onPageStarted host=open.spotify`).
+  **Фикс:** при смене identity `shouldOverrideUrlLoading` возвращает `true`, а затем отложенно
+  грузит целевой `url` уже с новым UA (`view.post { view.loadUrl(url) }`).
+  `onPageStarted` тоже больше не делает `reload()`, а `loadUrl(url)`.
+- После очистки cookies OneTrust показывает cookie-баннер, который блокирует клики — нужно
+  нажать ACCEPT COOKIES (делали через adb tap). После фикса переход на accounts работает,
+  вход по email+паролю (через «Вход с помощью пароля» вместо OTP) прошёл.
+- **Итог проверки 23:40:** после перелогина и force-stop/relaunch (одна страница,
+  `avatar:true`, `loginBtn:false`) Play всё равно не стартует: `Слушать`/0:24/`dev:[]` 20 с.
+  Т.е. проблема Connect (`ack_timeout`) осталась — вход отдельно, воспроизведение отдельно.
+
+## Что нового в 1.13 — точечный `custom.css`
+
+- Добавлен слой точечных CSS-правок: [app/src/main/assets/custom.css](app/src/main/assets/custom.css).
+  Он инжектится в `<style id="spotify-desktop-custom-css">` после загрузки `open.spotify.com`
+  (`injectCustomCss()` в `onPageFinished`) и переживает React-перерисовки.
+- Сейчас в `custom.css`:
+  - `aside:not([data-testid="now-playing-bar"]) { display:none }` — убрана бесполезная правая
+    панель «Сейчас играет»/биография (280 CSS px);
+  - `div:has(> div > .main-view-container) { grid-template-columns: 72px 1fr 0px }` — главная
+    колонка забирает освободившееся место (main 416 → 696 px), третий трек оставлен 0px
+    под grid-template-areas;
+  - `html, body { overflow-x: hidden }` — иначе Chromium расширял layout viewport до 1072
+    и всё визуально мельчало. После этого `innerWidth=800`, `scrollWidth=800`.
+- Итог: слева иконный рейл 72 px, main 696 px (4 карточки в ряд), правой панели нет;
+  глобальный масштаб по-прежнему `width=800, initial-scale=0.480`, без CSS zoom.
+- Как менять дальше: просто редактировать `app/src/main/assets/custom.css` (там есть
+  примеры `main h2 { font-size: ... }` и т.п.) и пересобирать; инжект применяется после
+  каждой загрузки страницы.
+
+## Что нового в 1.12
+
+- **CSS zoom 1.9 убран** (с ним интерфейс был «корявый»), `document.documentElement.style.zoom = ''`.
+- Осталось максимальное увеличение через meta viewport, которое допускает Chromium при нашей
+  desktop-identity: **width=800, initial-scale=0.480** (кламп ниже 800 не пускает).
+  Это ещё ~+20% к размеру 960 — примерно 2 карточки в ряд, крупные элементы.
+
+## Что нового в 1.10
+
+- **Интерфейс увеличен (это и имелось в виду):** дизайн-ширина 1400 → **960 CSS px**
+  (`initial-scale=0.400`): на главной снова **3 карточки в ряд**, крупный текст и кликабельные
+  плитки — как в 1.7/1.6. Нижняя нативная панель по-прежнему отсутствует, сверху остаётся
+  тонкий бар (Назад/Обновить/Фон). Промежуточные 1100/1400 были ошибочными попытками «поменьше».
+
+## Что нового в 1.9
+
+- **Нижняя нативная панель «Сейчас играет» убрана** из разметки — её кнопки зависели от того же
+  Connect-а, что и остальные, и пользы не приносили. Остался стандартный web player.
+- (историческая запись) основной интерфейс был уменьшен до 1400 CSS px; в 1.10 возвращено 960.
+
+## Что нового в 1.8
+
+- **Основной интерфейс компактнее:** дизайн-ширина 960 → **1100 CSS px** (`initial-scale=0.349`
+  при 384 dp): текст +16% против исходного 1280, но заметно мельче «крупного» 960-варианта —
+  влезает 4 карточки в ряд, меньше скролла, удобнее попадать по трекам. С 1100 снова видны
+  поиск, кнопка Premium и заголовки; сайдбар остаётся иконным рейлом (после очистки site data
+  его состояние сохранено как свёрнутое). 960 при желании можно вернуть константой DESKTOP_WIDTH.
+
+## Что нового в 1.7
+
+- **Нативная панель «Сейчас играет»** под WebView: название трека, исполнитель, время
+  `позиция / длительность`, полоса прогресса и кнопки ⏮ ▶/⏸ ⏭. Состояние берётся из JS-моста
+  (`PlaybackLink`), команды идут тем же путём, что из уведомления. Тёмная тема Spotify.
+- **Верхний бар**: «‹ Назад», «⟳ Обновить» (ручной reload), «Фон» (запрос исключения из
+  оптимизации батареи), справа — зелёная/серая точка heartbeat JS-моста.
+- **Защита от «залипших кнопок»:**
+  - watchdog: если страница `open.spotify.com` >12 с не присылает сообщений моста — она
+    перезагружается (в логе `JS bridge stale > 12000ms — reload web player`), не чаще раза
+    в 45 с; на login-хостах не срабатывает;
+  - после успешного входа (хост `accounts.spotify.com` → `open.spotify.com`) Activity один раз
+    пересоздаётся (`recreate()`), чтобы убрать дублирующийся page-target/popup, из-за которого
+    состояние страницы «залипало»;
+  - команды кнопок получили fallback-селекторы по aria-label (`__spotifyDesktopClick`), а не
+    только по `data-testid`; seek не трогает Canvas-видео (только media с duration > 30 с);
+  - в manifest добавлено `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`; после ручного добавления в
+    deviceidle whitelist приложение в фоне не убивалось.
+- **Исправлен баг монитора:** на странице есть `<video>` (Canvas-анимация обложки, ~4.5 с) —
+  раньше время бралось от него (0:01/0:04), а `playing` считался по `!video.paused`
+  (пауза Canvas → ложное «не играет»). Теперь `playing` — по aria-label кнопки play/pause,
+  время — из `playback-position`/`playback-duration`, Canvas-видео только fallback.
+
+## Что нового в 1.6
+
+- **Полная desktop-identity.** Кроме строки User-Agent теперь подменяются User-Agent Client Hints:
+  `WebSettingsCompat.setUserAgentMetadata` → `navigator.userAgentData` и `Sec-CH-UA-*` отдают
+  Windows / Chrome, `mobile=false`. Плюс document-start JS-шимы: `navigator.platform = "Win32"`,
+  `maxTouchPoints = 0`, `userAgentData`. Всё это только для `open.spotify.com` / `www.spotify.com`.
+  На `accounts.spotify.com` и `challenge.spotify.com` остаются нативные Android WebView UA и UA-CH —
+  так вход не ломается. Переключение identity — только для main-frame (iframe больше не сбрасывают режим).
+- **Размер интерфейса.** Дизайн-ширина уменьшена 1280 → **960 CSS px** (`initial-scale=0.400` при 384 dp
+  ширины экрана): текст стал крупнее примерно на треть (14px: 11.8 → 15.8 device px), сетка — 3 карточки,
+  «Моя медиатека» сворачивается в иконный рейл (72 CSS px). Вариант 1100 (0.349) даёт +16% и оставляет
+  раскрытый сайдбар с подписями.
+- **Фон/уведомление.** Document-start скрипт раз в секунду шлёт в native состояние плеера через
+  WebMessageListener: название, исполнитель, позиция, длительность, playing. Сервис обновляет
+  `MediaSession` и уведомление с кнопками «Предыдущий / Пауза-Плей / Следующий»; название трека
+  теперь видно в строке состояния. Пока `playing=true`, держатся `PARTIAL_WAKE_LOCK` и Wi-Fi lock.
+  Activity — `singleTask`, нажатие на уведомление не пересоздаёт WebView.
+- **Селекторы трека** под текущий web player: `[data-testid="context-item-link"]` (название) и
+  `[data-testid="now-playing-widget-v2-byline"]` (исполнители). Плюс старые fallback-селекторы.
+- **Прочее:** `onBackPressed` через `OnBackPressedDispatcher`; статус регионов/входа и cookies не менялись.
+
+## Что внутри
+
+- **Desktop identity** см. выше; UA `Chrome/120 Windows`, UA-CH согласован (Chrome 120, Windows 10, x86).
+- **Фоновое воспроизведение** — Foreground Service `BackgroundAudioService` (`mediaPlayback`) с
+  `MediaSession` и уведомлением; wake locks поднимаются в ответ на `playing=true` от JS-монитора.
+- **Масштаб** — `useWideViewPort`, `loadWithOverviewMode`, инжект meta viewport в `onPageFinished`:
+  `width=800, initial-scale=0.480, maximum-scale=3.0, user-scalable=yes`; на странице входа не применяется.
+- **Разрешения** — INTERNET, ACCESS_NETWORK_STATE, WAKE_LOCK, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
+
+## Проверка фона (23.12.2026)
+
+Полноценное локальное воспроизведение Spotify в WebView сейчас не запускается (см. ниже), поэтому
+фон проверен прокси-тестом: в странице поднят WebAudio-осциллятор (реальный AAudio нашего uid) и
+через мост передан `playing=true` (взят `PARTIAL_WAKE_LOCK SpotifyDesktop:playback`).
+После Home → `KEYCODE_SLEEP`: на 25-й и 55-й секунде `AudioPlaybackConfiguration` = `state:started`,
+wake lock удерживается, `BackgroundAudioService isForeground=true`. После остановки осциллятора
+AAudio стал `stopped`, wake lock отпущен (`REL SpotifyDesktop:playback`). Watchdog проверен
+отдельно: после отключения `postMessage` страница перезагрузилась через ~12 с и мост ожил.
+
+Важно: 23.12.2026 в 22:32 система уже останавливала наш `BackgroundAudioService` с сообщением
+`Stopping service due to app idle` (после ~17 мин простоя). Приложение добавлено в deviceidle
+whitelist (`cmd deviceidle whitelist +com.spotify.desktop.mobile`), кнопка «Фон» в верхнем баре
+открывает системный запрос на отключение оптимизации батареи. Повторная проверка с whitelist
+пройдена (см. выше).
+
+## Воспроизведение: текущий статус (23.12.2026)
+
+В ходе проверки на Samsung SM-A556E (Android 17, System WebView 159.0.8154.107) выяснилось:
+
+- **Аудио-стек WebView исправен.** EME есть: `requestMediaKeySystemAccess('com.widevine.alpha')` →
+  SUPPORTED; MSE AAC/Opus поддержаны; `MediaDrmBridge` создаётся. WebAudio-осциллятор даёт активный
+  AAudio в `dumpsys audio`. В 21:27 WebView уже реально играл ~25 секунд (AAudio + requestAudioFocus от
+  uid приложения). `navigator.mediaSession` в WebView отсутствует — поэтому монитор состояния сделан
+  через DOM.
+- **Проблема в Spotify Connect, а не в обёртке.** При активном Spotify desktop на ПК телефон получает
+  cluster-обновления (`Играет здесь: KOSHMARJK-PC`, трек/позиция меняются — Dealer push жив).
+  Но команды, адресованные Web Player-устройству телефона: `resume`, `play`, `transfer` (выбор
+  «Этот браузер» в пикере) — получают HTTP 200 + `ack_id`, а через 30 с в `melody` уходит
+  `jssdk_connect_command … result:"ack_timeout"`; входящего ack/cluster с новым
+  `active_device_id` нет, `active_device_id` остаётся ПК (или пропадает). Это одинаково для v1.5 и v1.6.
+- **После закрытия ПК** сервер отдаёт «осиротевшее» состояние: `active_device_id` отсутствует,
+  `player_state.is_playing=true` от ПК, timestamp кластера не меняется; UI показывает «Слушать»/0:00,
+  клик уходит в self-resume и снова ack_timeout. Это тоже не лечится кликом «Слушать».
+- **Доп. сигнал:** `api.spotify.com` с токеном страницы отвечает `429 API rate limit exceeded`
+  (Retry-After 28–49 с) — не доказано, что связано.
+
+**Что попробовать дальше:** перелогин / очистка site data для `open.spotify.com` (выйти — войти снова,
+VPN включён); проверить тот же аккаунт в обычном Chrome на ПК; дождаться сброса 429 и повторить
+`GET /me/player/devices` / `PUT /me/player`; после релогина заново выбрать «Этот браузер» в пикере.
+Обходного пути в самой обёртке на момент документа не найдено: сервер не доставляет команды этому
+Web Player-устройству (self-команды phone→phone безупречны; PC→phone через транспорт страницы получил
+200+ack, но, возможно, сервер считал его невалидным из-за чужого `from`).
+
+**После перелогина (23.12.2026, ~22:30–23:05):** вход по паролю прошёл; в обычном Chrome на телефоне
+(тот же аккаунт) после перелогина музыка заиграла. Управление из Chrome работало, но с задержками:
+pause/next/play срабатывали через ~1–10 с, затем снова начались `ack_timeout` — клик по кнопке
+доходит до обработчика, но состояние не меняется. WebView-плеер локально после 21:27 так и не
+заиграл. После входа в WebView было два page-target; force-stop + перезапуск оставил один,
+и WebView снова стал показывать активный Chrome. Принудительный перезапуск приложения лечит
+залипшее состояние (поэтому в 1.7 добавлено `recreate()` после логина и watchdog).
+
+## Вход в аккаунт
+- **Причина, по которой не получается войти (проверено в эмуляторе):** Spotify блокирует IP России и перенаправляет `accounts.spotify.com/login` на `spotify.com/int/why-not-available` («Spotify is currently not available in your country»). Поэтому вход невозможен без VPN.
+- Решение: включите **VPN на телефоне** (сервер другой страны), затем в приложении нажмите «Повторить». Приложение показывает понятный экран-подсказку при региональной блокировке.
+- Входите **по email/паролю Spotify**, а не через кнопку Google: Google блокирует вход из встроенных WebView («This browser or app may not be secure»).
+- Включены cookies и сторонние cookies (`CookieManager`) + открытие OAuth-редиректов в том же WebView.
+
+## Widevine
+
+Ранее считалось, что System WebView не поддерживает Widevine. На этом устройстве (Samsung SM-A556E,
+WebView 159) EME/Widevine работает и реальное локальное воспроизведение уже случалось (см. выше);
+на других устройствах доступность Widevine в WebView всё ещё не гарантирована.
+
+## Как пересобрать
+
+SDK установлен в `C:\Users\kosta\AppData\Local\Android\Sdk`, Gradle 8.5 — в `C:\Users\kosta\.gradle\gradle-8.5`.
+
+```
+cd C:\Users\kosta\AppData\Local\Temp\spotify-desktop-work\build
+C:\Users\kosta\.gradle\gradle-8.5\bin\gradle.bat assembleDebug
+```
+(проект копируется в ASCII-путь, т.к. Gradle на Windows не любит кириллицу в пути;
+после правок исходники из проекта синхронизируются в этот staging-каталог).
+
+## Структура
+- `app/src/main/AndroidManifest.xml` — манифест и разрешения (+ `launchMode="singleTask"`).
+- `app/src/main/java/com/spotify/desktop/mobile/MainActivity.kt` — WebView, desktop identity, UA-CH, viewport, JS-монитор, команды.
+- `app/src/main/java/com/spotify/desktop/mobile/BackgroundAudioService.kt` — FGS, MediaSession, уведомление, wake/wifi locks.
+- `app/src/main/java/com/spotify/desktop/mobile/PlaybackLink.kt` — снимок состояния плеера и внутрипроцессный мост.
+- `app/src/main/res/...` — тема, цвета, иконка.
+
+Исследование воспроизведения и замеры масштаба: `%TEMP%\spotify-desktop-work\reports\`.
