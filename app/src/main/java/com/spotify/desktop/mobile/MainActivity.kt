@@ -1553,7 +1553,10 @@ class MainActivity : AppCompatActivity() {
                 next: 'm6 18 8.5-6L6 6v12zM16 6v12h2V6h-2z',
                 play: 'M8 5v14l11-7z',
                 pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
-                repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z'
+                repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z',
+                devices: 'M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11zm20-7H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+                share: 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z',
+                chevronDown: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z'
               };
               function sdFigCmd(cmd) {
                 var b = null;
@@ -1562,6 +1565,8 @@ class MainActivity : AppCompatActivity() {
                 else if (cmd === 'prev') b = document.querySelector('[data-testid="control-button-skip-back"]');
                 else if (cmd === 'repeat') b = document.querySelector('[data-testid="control-button-repeat"]');
                 else if (cmd === 'shuffle') b = document.querySelector('[data-testid="control-button-shuffle"]') || document.querySelector('button[aria-label*="случайн"]') || document.querySelector('button[aria-label*="Shuffle"]');
+                else if (cmd === 'devices') b = document.querySelector('button[aria-label="Подключиться к устройству"]') || document.querySelector('[data-testid="control-button-queue"]');
+                else if (cmd === 'share') b = document.querySelector('button[aria-label="Скопировать ссылку на трек"]') || document.querySelector('button[aria-label*="Скопировать"]');
                 if (b) b.click();
               }
               function sdFigSeek(frac) {
@@ -1590,10 +1595,19 @@ class MainActivity : AppCompatActivity() {
                   '<button class="sd-fig-play" data-fig="toggle" aria-label="Пауза">' + sdFigSvg(SD_FIG_PATHS.pause) + '</button>' +
                   '<button class="sd-fig-btn" data-fig="next" aria-label="Следующий">' + sdFigSvg(SD_FIG_PATHS.next) + '</button>' +
                   '<button class="sd-fig-btn" data-fig="repeat" aria-label="Повтор">' + sdFigSvg(SD_FIG_PATHS.repeat) + '</button>' +
+                  '</div>' +
+                  '<div class="sd-fig-bottom">' +
+                  '<button class="sd-fig-mini" data-fig="devices" aria-label="Устройства">' + sdFigSvg(SD_FIG_PATHS.devices) + '</button>' +
+                  '<button class="sd-fig-mini sd-fig-lyrics-btn" data-fig="lyrics" aria-label="Текст песни">' + sdFigSvg(SD_FIG_PATHS.chevronDown) + '<span>Текст песни</span></button>' +
+                  '<button class="sd-fig-mini" data-fig="share" aria-label="Поделиться">' + sdFigSvg(SD_FIG_PATHS.share) + '</button>' +
                   '</div>';
                 panel.addEventListener('click', function (e) {
                   var btn = e.target && e.target.closest ? e.target.closest('[data-fig]') : null;
-                  if (btn) sdFigCmd(btn.getAttribute('data-fig'));
+                  if (btn) {
+                    var figCmd = btn.getAttribute('data-fig');
+                    if (figCmd === 'lyrics') { document.documentElement.classList.toggle('sd-fig-lyrics-on'); return; }
+                    sdFigCmd(figCmd);
+                  }
                 });
                 var tr = panel.querySelector('.sd-fig-track');
                 if (tr) {
@@ -1686,6 +1700,20 @@ class MainActivity : AppCompatActivity() {
                       }
                       sdFigBuild(sdFigPanelEl);
                       sdFigPaint(sdFigPanelEl);
+                      // v1.98: заголовок шапки по Figma + lyrics-блок для кнопки «Текст песни»
+                      if (sdNr.children[0] && sdNr.children[0].children.length >= 2) {
+                        sdNr.children[0].children[1].setAttribute('data-sd-npvtitle', '1');
+                      }
+                      var sdLy = sdInfo.querySelector('[data-testid="lyrics-npv-section"]');
+                      if (sdLy) {
+                        var sdLyB = sdLy;
+                        while (sdLyB.parentElement && sdLyB.parentElement !== sdInfo) sdLyB = sdLyB.parentElement;
+                        sdLyB.classList.add('sd-fig-lyrics-block');
+                        var sdLySec = sdLyB.querySelector('section');
+                        if (sdLySec) sdLySec.classList.add('sd-fig-credits');
+                      }
+                      var sdBackFloatEl = document.getElementById('sd-back-float');
+                      if (sdBackFloatEl && sdBackFloatEl.textContent !== '⌄') sdBackFloatEl.textContent = '⌄';
                       var sdArt = '';
                       var sdImgEl = sdCover.querySelector('img[data-testid="cover-art-image"]');
                       if (sdImgEl) sdArt = sdImgEl.currentSrc || sdImgEl.src || '';
@@ -1724,6 +1752,9 @@ class MainActivity : AppCompatActivity() {
                   } catch (e) {}
                 } else if (wasOpen) {
                   html.classList.remove('sd-npv-open');
+                  html.classList.remove('sd-fig-lyrics-on');
+                  var sdBf = document.getElementById('sd-back-float');
+                  if (sdBf) sdBf.textContent = '‹';
                   var pans = document.querySelectorAll('.sd-panel-anc');
                   for (var pi = 0; pi < pans.length; pi++) pans[pi].classList.remove('sd-panel-anc');
                 }

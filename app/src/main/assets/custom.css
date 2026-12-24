@@ -555,3 +555,56 @@ html.sd-npv-open .sd-fig-play {
 html.sd-npv-open .sd-fig-play svg { width: 32px; height: 32px; display: block; }
 html.sd-npv-open .sd-fig-btn:active,
 html.sd-npv-open .sd-fig-play:active { transform: scale(0.92); }
+
+/* ---------------- v1.98: заголовок и нижний ряд Figma-карточки ---------------- */
+[data-sd-npvtitle] > * { display: none !important; }
+[data-sd-npvtitle] { justify-content: center !important; text-align: center !important; }
+[data-sd-npvtitle]::after {
+  content: 'Рекомендовано для тебя';
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+html.sd-npv-open .sd-fig-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 26px 22px 0;
+}
+html.sd-npv-open .sd-fig-mini {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+html.sd-npv-open .sd-fig-mini svg { width: 22px; height: 22px; display: block; }
+html.sd-npv-open .sd-fig-lyrics-btn {
+  width: auto;
+  height: auto;
+  padding: 0 6px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+html.sd-npv-open .sd-fig-mini:active { transform: scale(0.92); }
+html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-block {
+  display: block !important;
+  box-sizing: border-box !important;
+  margin-top: 22px !important;
+  padding: 0 22px 24px 22px !important;
+}
+/* когда открыт текст песни, блок «Сведения» (кредиты) не показываем */
+html.sd-npv-open.sd-fig-lyrics-on .sd-fig-credits { display: none !important; }
