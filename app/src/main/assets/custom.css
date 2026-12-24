@@ -487,7 +487,8 @@ html.sd-npv-open .sd-fig-panel {
   margin: 8px 0 0 !important;
   padding: 0 22px !important;
 }
-html.sd-npv-open .sd-fig-progress { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+html.sd-npv-open .sd-fig-progress { display: block; margin-top: 10px; }
+html.sd-npv-open .sd-fig-times { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
 html.sd-npv-open .sd-fig-cur,
 html.sd-npv-open .sd-fig-dur {
   min-width: 30px;
@@ -560,7 +561,7 @@ html.sd-npv-open .sd-fig-play:active { transform: scale(0.92); }
 [data-sd-npvtitle] > * { display: none !important; }
 [data-sd-npvtitle] { justify-content: center !important; text-align: center !important; }
 [data-sd-npvtitle]::after {
-  content: 'Рекомендовано для тебя';
+  content: 'Recommended for you';
   color: #ffffff;
   font-size: 14px;
   font-weight: 600;
@@ -608,3 +609,32 @@ html.sd-npv-open.sd-fig-lyrics-on .sd-fig-lyrics-block {
 }
 /* когда открыт текст песни, блок «Сведения» (кредиты) не показываем */
 html.sd-npv-open.sd-fig-lyrics-on .sd-fig-credits { display: none !important; }
+
+/* v2.00: финальная сверка с Figma */
+[data-sd-npvmore] button[aria-label*="Развернуть экран"] { display: none !important; }
+[data-sd-npvmore] button[data-testid="more-button"] {
+  width: 38px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.6) !important;
+  border-radius: 9px !important;
+}
+html.sd-npv-open .sd-fig-title { position: relative !important; }
+html.sd-npv-open .sd-fig-title button { display: none !important; }
+html.sd-npv-open .sd-fig-title::after {
+  content: '♡';
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 28px;
+  line-height: 1;
+  color: #ffffff;
+  pointer-events: none;
+}
+html.sd-npv-open #sd-back-float {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  font-size: 34px !important;
+}

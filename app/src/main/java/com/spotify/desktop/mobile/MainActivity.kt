@@ -1588,7 +1588,7 @@ class MainActivity : AppCompatActivity() {
               function sdFigBuild(panel) {
                 if (!panel || panel.getAttribute('data-sd-built') === '1') return;
                 panel.setAttribute('data-sd-built', '1');
-                panel.innerHTML = '<div class="sd-fig-progress"><span class="sd-fig-cur">0:00</span><div class="sd-fig-track"><div class="sd-fig-fill"></div></div><span class="sd-fig-dur">0:00</span></div>' +
+                panel.innerHTML = '<div class="sd-fig-progress"><div class="sd-fig-track"><div class="sd-fig-fill"></div></div><div class="sd-fig-times"><span class="sd-fig-cur">0:00</span><span class="sd-fig-dur">0:00</span></div></div>' +
                   '<div class="sd-fig-controls">' +
                   '<button class="sd-fig-btn" data-fig="shuffle" aria-label="Перемешать">' + sdFigSvg(SD_FIG_PATHS.shuffle) + '</button>' +
                   '<button class="sd-fig-btn" data-fig="prev" aria-label="Предыдущий">' + sdFigSvg(SD_FIG_PATHS.prev) + '</button>' +
@@ -1598,7 +1598,7 @@ class MainActivity : AppCompatActivity() {
                   '</div>' +
                   '<div class="sd-fig-bottom">' +
                   '<button class="sd-fig-mini" data-fig="devices" aria-label="Устройства">' + sdFigSvg(SD_FIG_PATHS.devices) + '</button>' +
-                  '<button class="sd-fig-mini sd-fig-lyrics-btn" data-fig="lyrics" aria-label="Текст песни">' + sdFigSvg(SD_FIG_PATHS.chevronDown) + '<span>Текст песни</span></button>' +
+                  '<button class="sd-fig-mini sd-fig-lyrics-btn" data-fig="lyrics" aria-label="Текст песни">' + sdFigSvg(SD_FIG_PATHS.chevronDown) + '<span>Lyrics</span></button>' +
                   '<button class="sd-fig-mini" data-fig="share" aria-label="Поделиться">' + sdFigSvg(SD_FIG_PATHS.share) + '</button>' +
                   '</div>';
                 panel.addEventListener('click', function (e) {
@@ -1703,6 +1703,9 @@ class MainActivity : AppCompatActivity() {
                       // v1.98: заголовок шапки по Figma + lyrics-блок для кнопки «Текст песни»
                       if (sdNr.children[0] && sdNr.children[0].children.length >= 2) {
                         sdNr.children[0].children[1].setAttribute('data-sd-npvtitle', '1');
+                      }
+                      if (sdNr.children[0] && sdNr.children[0].children.length >= 3) {
+                        sdNr.children[0].children[2].setAttribute('data-sd-npvmore', '1');
                       }
                       var sdLy = sdInfo.querySelector('[data-testid="lyrics-npv-section"]');
                       if (sdLy) {
