@@ -1,0 +1,20 @@
+// Spotify Desktop Mobile — unofficial Android shell for open.spotify.com
+// Copyright (c) 2026 Koshmarjk — https://github.com/Koshmarjk
+// Licensed under KANC v1.0 (see LICENSE / NOTICE).
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "SpotifyDesktopMobile"
+include ':app'
