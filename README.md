@@ -11,7 +11,7 @@
 ![Author](https://img.shields.io/badge/author-Koshmarjk-ff69b4?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-KANC%20v1.0-111111?style=for-the-badge)
 
-> 💚 **Автор: [Koshmarjk](https://github.com/Koshmarjk)** · [Telegram?](#автор) · [Issues](https://github.com/Koshmarjk/spotify-desktop-mobile/issues) · [Releases](https://github.com/Koshmarjk/spotify-desktop-mobile/releases)
+> 💚 **Автор: [Koshmarjk](https://github.com/Koshmarjk)** · [Issues](https://github.com/Koshmarjk/spotify-desktop-mobile/issues) · [Releases](https://github.com/Koshmarjk/spotify-desktop-mobile/releases)
 
 ---
 
