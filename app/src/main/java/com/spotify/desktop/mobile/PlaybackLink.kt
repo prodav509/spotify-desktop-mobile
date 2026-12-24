@@ -49,6 +49,7 @@ object PlaybackLink {
     }
 
     fun sendCommand(command: String) {
-        onCommand?.invoke(command)
+        val handler = onCommand
+        if (handler != null) handler(command) else pendingCommand = command
     }
 }

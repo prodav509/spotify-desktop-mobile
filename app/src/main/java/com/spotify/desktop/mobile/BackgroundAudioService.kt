@@ -63,11 +63,27 @@ class BackgroundAudioService : Service() {
         PlaybackLink.onStateChanged = stateListener
     }
 
+    /** v1.93: команда из панели/наушников; если WebView уничтожен — pending + поднимаем Activity. */
+    private fun dispatchCommand(cmd: String) {
+        val handler = PlaybackLink.onCommand
+        PlaybackLink.sendCommand(cmd)
+        if (handler == null) {
+            PlaybackLink.pendingCommand = cmd
+            try {
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            } catch (t: Throwable) {
+                Log.w(TAG, "dispatchCommand: не удалось запустить MainActivity", t)
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_TOGGLE -> PlaybackLink.sendCommand("toggle")
-            ACTION_NEXT -> PlaybackLink.sendCommand("next")
-            ACTION_PREV -> PlaybackLink.sendCommand("prev")
+            ACTION_TOGGLE -> dispatchCommand("toggle")
+            ACTION_NEXT -> dispatchCommand("next")
+            ACTION_PREV -> dispatchCommand("prev")
         }
 
         // Обязательный startForeground для FGS mediaPlayback (заодно обновляет уведомление).
@@ -98,27 +114,27 @@ class BackgroundAudioService : Service() {
         val session = MediaSession(this, "SpotifyDesktop")
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() {
-                PlaybackLink.sendCommand("play")
+                dispatchCommand("play")
             }
 
             override fun onPause() {
-                PlaybackLink.sendCommand("pause")
+                dispatchCommand("pause")
             }
 
             override fun onSkipToNext() {
-                PlaybackLink.sendCommand("next")
+                dispatchCommand("next")
             }
 
             override fun onSkipToPrevious() {
-                PlaybackLink.sendCommand("prev")
+                dispatchCommand("prev")
             }
 
             override fun onSeekTo(pos: Long) {
-                PlaybackLink.sendCommand("seek:$pos")
+                dispatchCommand("seek:$pos")
             }
 
             override fun onStop() {
-                PlaybackLink.sendCommand("pause")
+                dispatchCommand("pause")
             }
         })
         session.isActive = true

@@ -653,15 +653,11 @@ class MainActivity : AppCompatActivity() {
             command == "toggle" ->
                 "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('toggle');else{var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(b)b.click();}})()"
 
-            command == "play" -> {
-                if (PlaybackLink.state.playing) return
-                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('toggle');else{var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(b)b.click();}})()"
-            }
+            command == "play" ->
+                "(function(){var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(!b)return;var l=b.getAttribute('aria-label')||'';if(!/pause|пауз/i.test(l))b.click();})()"
 
-            command == "pause" -> {
-                if (!PlaybackLink.state.playing) return
-                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('toggle');else{var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(b)b.click();}})()"
-            }
+            command == "pause" ->
+                "(function(){var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(!b)return;var l=b.getAttribute('aria-label')||'';if(/pause|пауз/i.test(l))b.click();})()"
 
             command == "next" ->
                 "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('next');else{var b=document.querySelector('[data-testid=\"control-button-skip-forward\"]');if(b)b.click();}})()"
@@ -679,6 +675,13 @@ class MainActivity : AppCompatActivity() {
             else -> return
         }
         webView.evaluateJavascript(js, null)
+        // v1.93: подтолкнуть state наверх — в фоне JS-таймеры могут тормозить
+        uiHandler.postDelayed({
+            if (::webView.isInitialized) webView.evaluateJavascript("(function(){try{if(window.__spotifyDesktopSendState)window.__spotifyDesktopSendState();}catch(e){}})()", null)
+        }, 500L)
+        uiHandler.postDelayed({
+            if (::webView.isInitialized) webView.evaluateJavascript("(function(){try{if(window.__spotifyDesktopSendState)window.__spotifyDesktopSendState();}catch(e){}})()", null)
+        }, 1300L)
     }
 
     /**
@@ -901,7 +904,6 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         uiHandler.removeCallbacks(uiTicker)
         PlaybackLink.onCommand = null
-        PlaybackLink.pendingCommand = null
         // Activity закрывается (не Home): плеера больше нет — снимаем playing/wake lock.
         PlaybackLink.updateState(PlaybackSnapshot())
         CookieManager.getInstance().flush()

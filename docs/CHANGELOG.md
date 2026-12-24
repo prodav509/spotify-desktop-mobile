@@ -1,18 +1,17 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до snapshot-оптимизаций (v1.91).
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v1.93.
 
-## 1.92 — фон медиа-плашки из обложки трека (artwork)
+## 1.93 — надёжность команд медиа-панели и наушников
 
-- В `send()` (JS) добавлено поле `cover` из `[data-testid="cover-art-image"]` (URL i.scdn.co).
-- PlaybackSnapshot: новое поле `coverUrl: String = ""`; handlePlaybackMessage читает `json.optString("cover","")`.
-- BackgroundAudioService: загрузка bitmap обложки в фоне (HttpURLConnection, UA Mozilla/5.0),
-  MediaMetadata получил METADATA_KEY_ALBUM_ART + ART + ART_URI, уведомление — `setLargeIcon(bitmap)`.
-  notificationKey включает coverUrl; после загрузки bitmap на main thread — принудительный notify.
-- Проверено на Samsung A55 (One UI): `android.largeIcon=Icon(BITMAP 101x101)` в dumpsys notification;
-  скриншот шторки — медиа-плашка показывает фон-обложку трека «Good Luck, Babe!» (арт фиолетово-розовый),
-  акцент/шкала подстроились. Раньше был зелёный градиент с «волной».
-- versionName 1.92, versionCode 93. APK пересобран; изменения закоммичены, релиз v1.92.
+- `BackgroundAudioService.dispatchCommand(cmd)`: если `PlaybackLink.onCommand == null` (Activity/WebView уничтожены, сервис жив) → `pendingCommand = cmd` + startActivity(MainActivity, NEW_TASK|SINGLE_TOP). Раньше команды MediaSession просто терялись.
+- `PlaybackLink.sendCommand`: при отсутствии handler кладёт команду в pendingCommand.
+- `MainActivity.onDestroy`: больше НЕ обнуляет pendingCommand (раньше стирался).
+- `runPlayerCommand` play/pause: убраны ранние `return` по `PlaybackLink.state.playing`; теперь JS смотрит живой `aria-label` `control-button-playpause` и кликает только если состояние действительно нужно менять.
+- После команды — принудительный `__spotifyDesktopSendState()` через 500 и 1300 мс (state обновляется быстрее, в т.ч. в фоне).
+- Диагностика: Samsung шлёт media-кнопки «High priority mediakey receiver» → ru.yandex.music; `media_button_receiver` был com.scd.android.full/…; смена secure-настройки на нас не помогла (Yandex приоритетнее) — настройка возвращена. Поэтому для наушников кнопки может забирать Яндекс Музыка.
+- Проверено v1.93 на телефоне: тап «Следующий трек» в шторке → `runPlayerCommand: next` → трек сменился на «метель»; MediaSession metadata/position обновились.
+- versionName 1.93, versionCode 94.
 
 # Spotify Desktop for Mobile (Android APK)
 
