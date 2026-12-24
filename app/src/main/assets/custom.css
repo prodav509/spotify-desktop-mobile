@@ -444,3 +444,35 @@ main section[data-testid="component-shelf"] {
   content-visibility: auto !important;
   contain-intrinsic-size: auto 300px;
 }
+
+/* ---------------- v1.97: Figma-style Now Playing ----------------
+   Большая скруглённая обложка по центру, под ней название/исполнитель,
+   только нужное (lyrics/кредиты/очередь скрыты), фон — градиент из цветов арта. */
+html.sd-npv-open body div:has(> aside:not([data-testid="now-playing-bar"])) {
+  background: linear-gradient(180deg, var(--sd-fig-bg1, #2a2a3a) 0%, var(--sd-fig-bg2, #16161d) 58%, #0b0b0b 100%) !important;
+}
+html.sd-npv-open aside:not([data-testid="now-playing-bar"]),
+html.sd-npv-open [data-npv-root="true"] { background: transparent !important; }
+/* подложка Spotify рисует #121212 через ::before — делаем прозрачной, иначе градиента не видно */
+html.sd-npv-open aside:not([data-testid="now-playing-bar"])::before { background: transparent !important; }
+html.sd-npv-open .os-scrollbar { display: none !important; }
+html.sd-npv-open .sd-fig-extra { display: none !important; }
+html.sd-npv-open .sd-fig-cover {
+  width: 560px !important;
+  height: 560px !important;
+  min-width: 0 !important;
+  margin: 22px auto 6px !important;
+  border-radius: 24px !important;
+  overflow: hidden !important;
+  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.55) !important;
+  background-image: var(--sd-fig-art) !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  background-color: #111 !important;
+  flex: 0 0 auto !important;
+  position: relative !important;
+  z-index: 1 !important;
+}
+html.sd-npv-open .sd-fig-cover > * { display: none !important; }
+html.sd-npv-open .sd-fig-title { padding-top: 2px !important; }

@@ -1589,6 +1589,56 @@ class MainActivity : AppCompatActivity() {
                       pa = pa.parentElement;
                     }
                   }
+                  // v1.97: Figma-style Now Playing — крупная обложка по центру с тенью,
+                  // только название/артист (lyrics/кредиты/очередь скрыты), фон — градиент из арта.
+                  try {
+                    var sdNr = document.querySelector('[data-npv-root="true"]');
+                    var sdContent = sdNr && sdNr.children[1] && sdNr.children[1].children[0] ? sdNr.children[1].children[0].children[0] : null;
+                    if (sdContent && sdContent.children.length >= 2) {
+                      var sdCover = sdContent.children[0];
+                      var sdInfo = sdContent.children[1];
+                      sdCover.classList.add('sd-fig-cover');
+                      sdInfo.classList.add('sd-fig-info');
+                      for (var sdi = 0; sdi < sdInfo.children.length; sdi++) {
+                        if (sdi !== 1) sdInfo.children[sdi].classList.add('sd-fig-extra');
+                        else sdInfo.children[sdi].classList.add('sd-fig-title');
+                      }
+                      var sdArt = '';
+                      var sdImgEl = sdCover.querySelector('img[data-testid="cover-art-image"]');
+                      if (sdImgEl) sdArt = sdImgEl.currentSrc || sdImgEl.src || '';
+                      if (!sdArt) {
+                        var sdAll = sdCover.querySelectorAll('*');
+                        for (var sdk = 0; sdk < sdAll.length && !sdArt; sdk++) {
+                          var sdBi = getComputedStyle(sdAll[sdk]).backgroundImage || '';
+                          var sdMm = sdBi.match(/url\\(["']?([^"')]+)["']?\\)/);
+                          if (sdMm) sdArt = sdMm[1];
+                        }
+                      }
+                      if (!sdArt) {
+                        var sdMiniImg = document.querySelector('[data-testid="now-playing-bar"] [data-testid="cover-art-image"]');
+                        if (sdMiniImg) sdArt = sdMiniImg.currentSrc || sdMiniImg.src || '';
+                      }
+                      if (sdArt) {
+                        sdCover.style.setProperty('--sd-fig-art', 'url("' + sdArt + '")');
+                        if (sdArt !== window.__sdFigArt) {
+                          window.__sdFigArt = sdArt;
+                          fetch(sdArt).then(function (r) { return r.blob(); }).then(function (blob) { return createImageBitmap(blob); }).then(function (bmp) {
+                            try {
+                              var cv = document.createElement('canvas'); cv.width = 6; cv.height = 6;
+                              var cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0, 6, 6);
+                              var dd = cx.getImageData(0, 0, 6, 6).data;
+                              var sr = 0, sg = 0, sb = 0, sn = 0;
+                              for (var di = 0; di < dd.length; di += 4) { sr += dd[di]; sg += dd[di + 1]; sb += dd[di + 2]; sn++; }
+                              sr = Math.round(sr / sn); sg = Math.round(sg / sn); sb = Math.round(sb / sn);
+                              var st = document.documentElement.style;
+                              st.setProperty('--sd-fig-bg1', 'rgb(' + sr + ',' + sg + ',' + sb + ')');
+                              st.setProperty('--sd-fig-bg2', 'rgb(' + Math.round(sr * 0.32) + ',' + Math.round(sg * 0.32) + ',' + Math.round(sb * 0.32) + ')');
+                            } catch (e) {}
+                          }).catch(function () {});
+                        }
+                      }
+                    }
+                  } catch (e) {}
                 } else if (wasOpen) {
                   html.classList.remove('sd-npv-open');
                   var pans = document.querySelectorAll('.sd-panel-anc');
