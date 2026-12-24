@@ -1506,7 +1506,7 @@ class MainActivity : AppCompatActivity() {
                     var sdRl = JSON.parse(sdRlRaw);
                     if (sdRl && sdRl.u && (Date.now() - (sdRl.t || 0) < 24 * 3600 * 1000)) {
                       var sdRlCur = location.pathname + location.search;
-                      if (sdRlCur !== sdRl.u) {
+                      if (sdRlCur !== sdRl.u && sdRl.u !== '/') {
                         window.__sdLocHoldUntil = Date.now() + 10000;
                         setTimeout(function () {
                           try { if ((location.pathname + location.search) !== sdRl.u) location.replace('https://open.spotify.com' + sdRl.u); } catch (e) {}
