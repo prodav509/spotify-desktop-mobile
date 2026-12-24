@@ -1,7 +1,17 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.08.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.09.
 
+## 2.09 — принят PR #2 (prodav509): плитки, шапка плеера, крупные строки и поиск
+
+- Смержен PR #2 «Исправить плитки и шапку плеера, увеличить строки треков и подсказки поиска» (phone-controls-v2, 223618b; merge 17ba9e5).
+- Главная: сетка плиток 2 колонки, --tile clamp(72px,12vw,100px)=96px, ссылка flex с иконкой absolute, подпись с ellipsis; убрано перекрытие.
+- Списки: html.sd-tracks (теперь /collection*, /playlist/, /album/, /artist/, /search) → .main-view-container zoom 1.7 (landscape 1.12); строки 44px/1fr/auto, play-кнопка 44px (svg 26), шрифты 16/14, padding-top компенсирован.
+- Поиск: тёмное поле 28px, крупные подсказки (min-height 96, текст 25px, img 74px), список с max-height и скроллом.
+- Now Playing: --np-head, шапка absolute сверху, --sd-npv-w/h из place(), подпись кнопки «Текст песни», aria-pressed, aria-current для nav, back-float скрыт на поиске.
+- Установлено на телефон (v2.09/vc110). После рестарта: путь /collection/tracks, npv открывается, панель на месте, mvcZoom 1.7 вне npv, inlineZoom пуст.
+- Наблюдение (не исправлялось по просьбе): при scrollTop 2000 с zoom 1.7 список показывает скелетоны; без zoom строки подгружаются (68 строк). Оставлено как в PR.
+- versionName 2.09, versionCode 110.
 ## 2.08 — принят PR #1 (prodav509): phone-responsive UI
 
 - Смержен PR #1 «Adapt Spotify WebView controls, home feed and player to phone layouts» (ветка mobile-responsive-ui, коммит dd337b6; merge a3fc506).
