@@ -7,7 +7,7 @@
  */
 
 /*
- * Spotify Desktop Mobile — custom CSS (injected after load).
+ * Spotify Desktop Mobile — custom CSS (injected at document start).
  * v1.37: mobile redesign (Figma "Spotify Music App" reference):
  *   - no desktop sidebars, single centered phone-width column
  *   - injected bottom tab bar (Главная / Поиск / Медиатека) — see desktopDocumentStartScript
@@ -361,7 +361,7 @@ body {
 html.sd-has-float #sd-home-header { padding-left: calc(var(--sd-header) + 8px); }
 
 /* ---------------- v1.94: «Показать все» → зелёная пилюля «Все» ---------------- */
-main a.sd-seeall {
+main :is(a,button).sd-seeall {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
@@ -377,8 +377,8 @@ main a.sd-seeall {
   white-space: nowrap;
   text-decoration: none !important;
 }
-main a.sd-seeall span { display: none !important; }
-main a.sd-seeall::after { content: 'Все'; font-size: 22px; font-weight: 800; color: var(--sd-ink, #04150b); }
+main :is(a,button).sd-seeall span { display: none !important; }
+main :is(a,button).sd-seeall::after { content: 'Все'; font-size: 22px; font-weight: 800; color: var(--sd-ink, #04150b); }
 
 /* Масштабируем область прокрутки целиком: виртуальный список сохраняет
    штатные координаты строк, включая переходы далеко вниз по плейлисту. */
@@ -390,8 +390,8 @@ html.sd-tracks:not(.sd-search) main {
   padding-top: calc((var(--sd-header) + 12px) / var(--list-scale, 1.7)) !important;
 }
 html.sd-tracks main h2 { font-size: 23px !important; }
-html.sd-tracks main a.sd-seeall { height: 34px; padding-inline: 14px; }
-html.sd-tracks main a.sd-seeall::after { font-size: 14px; }
+html.sd-tracks main :is(a,button).sd-seeall { height: 34px; padding-inline: 14px; }
+html.sd-tracks main :is(a,button).sd-seeall::after { font-size: 14px; }
 @media (orientation: landscape) {
   html.sd-tracks { --list-scale: 1.12; }
 }
@@ -1547,3 +1547,29 @@ html[data-sd-gradient="1"] .main-view-container__mh-footer-container {
 #sd-palette .sd-grad-angle input { flex: 1; min-width: 0; height: 28px; accent-color: var(--sd-accent); }
 #sd-palette .sd-grad-angle output { width: 4ch; text-align: right; }
 #sd-palette .sd-grad-preview { height: 88px; border-radius: 16px; border: 2px solid #ffffff2e; box-shadow: inset 0 0 0 1px #0006; }
+
+#sd-home-header, #sd-page-header { font-family: system-ui, sans-serif; }
+main :is(a,button).sd-seeall:lang(en)::after { content: 'All'; }
+
+/* During an SPA change React can keep the previous route mounted for several
+   frames. Keep the header, search input, player and bottom tabs interactive. */
+html.sd-pending:not(.sd-error):not(.sd-npv-open) :is(.main-view-container, main) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html.sd-pending:not(.sd-error):not(.sd-npv-open)::after {
+  content: '';
+  position: fixed;
+  pointer-events: none;
+  z-index: 20;
+  top: calc(var(--sd-header) + 32px);
+  left: 4%;
+  width: 92%;
+  height: min(45vh, 480px);
+  background:
+    linear-gradient(var(--sd-surface) 88px, transparent 88px) 0 0 / 88px 120px,
+    linear-gradient(var(--sd-surface) 24px, transparent 24px) 112px 12px / 56% 120px,
+    linear-gradient(#ffffff14 18px, transparent 18px) 112px 54px / 33% 120px;
+  background-repeat: repeat-y;
+  opacity: .58;
+}

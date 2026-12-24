@@ -434,34 +434,14 @@ class MainActivity : AppCompatActivity() {
         webView.reload()
     }
 
-    /**
-     * Точечные CSS-правки интерфейса из assets/custom.css. Применяются только
-     * на open.spotify.com после каждой загрузки/перезагрузки страницы; React-
-     * перерисовки не сбрасывают <style>. Редактируется как обычный CSS-файл.
-     */
+    // The same idempotent installer also covers WebViews without document-start support.
     private fun injectCustomCss() {
         if (!::webView.isInitialized) return
-        val css = try {
-            assets.open("custom.css").bufferedReader().use { it.readText() }
-        } catch (t: Throwable) {
-            Log.w(TAG, "custom.css не найден", t)
-            return
+        try {
+            webView.evaluateJavascript(earlyCssScript(), null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot restore WebView styles", e)
         }
-        if (css.isBlank()) return
-        // v2.15: если document-start уже вставил style, не перезаписываем textContent
-        // (это заново собирало таблицу стилей на каждом onPageFinished). Если ранний
-        // скрипт не сработал — обычная вставка; на commit documentElement/head может
-        // быть ещё null, поэтому повторяем попытку на readystatechange/DOMContentLoaded/load.
-        val js = "(function(){try{if(window.__sdEnsureCustomCss&&window.__sdEnsureCustomCss())return;}catch(e){}" +
-            "var css=" + JSONObject.quote(css) + ",id='spotify-desktop-custom-css';" +
-            "function a(){try{var r=document.head||document.documentElement;if(!r)return false;" +
-            "var s=document.getElementById(id);" +
-            "if(!s){s=document.createElement('style');s.id=id;s.textContent=css;r.appendChild(s);}" +
-            "else if(s.textContent!==css){s.textContent=css;}" +
-            "return true;}catch(e){return false;}}" +
-            "if(!a()){document.addEventListener('DOMContentLoaded',a);document.addEventListener('readystatechange',a);window.addEventListener('load',a);}" +
-            "})()"
-        webView.evaluateJavascript(js, null)
     }
 
     /**
@@ -560,51 +540,14 @@ class MainActivity : AppCompatActivity() {
      * - navigator.platform / maxTouchPoints / userAgentData, чтобы JS видел Windows Chrome;
      * - монитор состояния плеера, шлющий его в native через window.SpotifyDesktop.postMessage.
      */
-    /**
-     * v2.15: ранний <style> в document-start. В WebView скрипт выполняется, когда
-     * documentElement уже создан, но head ещё нет, поэтому style кладётся в
-     * documentElement — ДО первых стилей Spotify. Если корня ещё нет, ждём его
-     * через MutationObserver + readystatechange/DOMContentLoaded (один
-     * DOMContentLoaded на тяжёлой SPA может наступить через секунды после первой
-     * отрисовки). Сторож переустанавливает style, если страница его удалит.
-     */
     private fun earlyCssScript(): String {
-        return try {
-            val css = assets.open("custom.css").bufferedReader().use { it.readText() }
-            if (css.isBlank()) return ""
-            "(function(){" +
-                "var css=" + JSONObject.quote(css) + ",id='spotify-desktop-custom-css',mo=null,watchedHead=null;" +
-                "function root(){return document.head||document.documentElement;}" +
-                "function attached(){var e=document.getElementById(id);return !!(e&&e.isConnected);}" +
-                "function ensure(){try{" +
-                    "var r=root();if(!r)return false;" +
-                    "var s=document.getElementById(id);" +
-                    "if(!s){s=document.createElement('style');s.id=id;s.textContent=css;}" +
-                    "else if(s.textContent!==css){s.textContent=css;}" +
-                    "if(!s.parentNode)r.appendChild(s);" +
-                    "return true;" +
-                "}catch(e){return false;}}" +
-                "function watch(){try{" +
-                    "if(mo)mo.disconnect();" +
-                    "watchedHead=document.head||null;" +
-                    "mo=new MutationObserver(function(){" +
-                        "try{if((document.head||null)!==watchedHead)watch();if(!attached())ensure();}catch(e){}" +
-                    "});" +
-                    "if(document.documentElement)mo.observe(document.documentElement,{childList:true});" +
-                    "if(document.head)mo.observe(document.head,{childList:true});" +
-                "}catch(e){}}" +
-                "function attempt(){if(!ensure())return false;if(!mo)watch();return true;}" +
-                "window.__sdEnsureCustomCss=attempt;" +
-                "if(!attempt()){" +
-                    "try{var om=new MutationObserver(function(){if(attempt())om.disconnect();});om.observe(document,{childList:true,subtree:true});}catch(e){}" +
-                    "document.addEventListener('DOMContentLoaded',attempt);" +
-                "}" +
-                "document.addEventListener('readystatechange',attempt);" +
-                "window.addEventListener('load',attempt);" +
-            "})();"
-        } catch (t: Throwable) {
-            ""
-        }
+        val dm = resources.displayMetrics
+        val scale = dm.widthPixels / dm.density / DESKTOP_WIDTH.toFloat()
+        val initial = String.format(java.util.Locale.US, "%.3f", scale)
+        val viewport = "width=$DESKTOP_WIDTH, initial-scale=$initial, maximum-scale=3.0, user-scalable=yes"
+        val css = assets.open("custom.css").bufferedReader().use { it.readText() }
+        val install = assets.open("bootstrap.js").bufferedReader().use { it.readText() }
+        return "($install)(" + JSONObject.quote(css) + "," + JSONObject.quote(viewport) + ");"
     }
 
     private fun installDesktopScripts() {
@@ -614,9 +557,10 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             val mobile = assets.open("mobile.js").bufferedReader().use { it.readText() }
+            val routes = assets.open("routes.js").bufferedReader().use { it.readText() }
             WebViewCompat.addDocumentStartJavaScript(
                 webView,
-                earlyCssScript() + "\n" + mobile + "\n" + desktopDocumentStartScript + "\n" + playbackMonitorScript,
+                earlyCssScript() + "\n" + mobile + "\n" + routes + "\n" + desktopDocumentStartScript + "\n" + playbackMonitorScript,
                 DESKTOP_ORIGINS
             )
         } catch (t: Throwable) {
@@ -851,26 +795,6 @@ class MainActivity : AppCompatActivity() {
                     lastBridgeMessageAt = SystemClock.elapsedRealtime()
                     // Обновить состояние после входа, не пересоздавая Activity.
                     requestPlayerState()
-                    // Подбираем масштаб так, чтобы десктопный layout шириной 800 CSS-px
-                    // целиком помещался по ширине экрана телефона (не нужно скроллить вбок).
-                    val dm = resources.displayMetrics
-                    val scale = (dm.widthPixels / dm.density) / DESKTOP_WIDTH.toFloat()
-                    val scaleStr = String.format(java.util.Locale.US, "%.3f", scale)
-                    view?.evaluateJavascript(
-                        """
-                        (function() {
-                            let meta = document.querySelector('meta[name="viewport"]');
-                            if (!meta) {
-                                meta = document.createElement('meta');
-                                meta.name = 'viewport';
-                                document.head.appendChild(meta);
-                            }
-                            meta.content = 'width=$DESKTOP_WIDTH, initial-scale=$scaleStr, maximum-scale=3.0, user-scalable=yes';
-                            document.documentElement.style.zoom = '';
-                        })();
-                        """.trimIndent(),
-                        null
-                    )
                     injectCustomCss()
                 }
             }
@@ -928,7 +852,9 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 webView.evaluateJavascript(
-                    "(function(){var d=document.getElementById('sd-palette');if(d&&d.open){d.close();return true;}return false;})()"
+                    "(function(){var d=document.getElementById('sd-palette');if(d&&d.open){d.close();return true;}" +
+                    "if(window.__sdLfsIsOpen && window.__sdLfsIsOpen()){window.__sdLfsClose();return true;}" +
+                    "return !!(document.documentElement.classList.contains('sd-npv-open') && window.__sdRoutes && window.__sdRoutes.closePlayer());})()"
                 ) { closed ->
                     if (closed != "true" && !isDestroyed && !isFinishing) {
                         if (webView.canGoBack()) webView.goBack()
@@ -1023,6 +949,8 @@ class MainActivity : AppCompatActivity() {
           try {
             // Нижняя навигация как в мобильном приложении (Figma reference): Главная / Поиск / Медиатека.
             (function () {
+              var routes = window.__sdRoutes;
+              if (!routes) return;
               var ICONS = {
                 home: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.7 2.4 11.2h2.8v9.1h5v-5.6h3.6v5.6h5v-9.1h2.8L12 2.7z"/></svg>',
                 search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21" stroke-linecap="round"/></svg>',
@@ -1040,342 +968,47 @@ class MainActivity : AppCompatActivity() {
                   var b = ev.target && ev.target.closest ? ev.target.closest('button[data-nav]') : null;
                   if (!b) return;
                   var kind = b.getAttribute('data-nav');
-                  // v1.94: если открыт полноэкранный Now Playing — сначала закрываем его,
-                  // иначе вкладка меняет path, а npv остаётся висеть поверх.
-                  if (document.documentElement.classList.contains('sd-npv-open')) {
-                    try {
-                      var npvBtns = document.querySelectorAll('button[aria-label]');
-                      for (var nvi = 0; nvi < npvBtns.length; nvi++) {
-                        if (/Скрыть экран/i.test(npvBtns[nvi].getAttribute('aria-label') || '') && npvBtns[nvi].offsetParent) {
-                          npvBtns[nvi].click();
-                          break;
-                        }
-                      }
-                    } catch (e) {}
-                  }
-                  // SPA-переход через History API — без полной перезагрузки (мгновенно).
-                  // Раньше полной навигацией делали из-за сдвига layout при zoom 1.1;
-                  // zoom убран (v1.73) — SPA работает ровно.
-                  if (kind === 'search' || kind === 'library') {
-                    var spaPath = kind === 'search' ? '/search' : '/collection/tracks';
-                    var fallbackUrl = 'https://open.spotify.com' + spaPath;
-                    try {
-                      if (location.pathname !== spaPath) {
-                        history.pushState({}, '', spaPath);
-                        window.dispatchEvent(new PopStateEvent('popstate'));
-                      }
-                      setTimeout(function () { try { markActive(); } catch (e) {} }, 60);
-                      setTimeout(function () { try { markActive(); } catch (e) {} }, 500);
-                    } catch (e) { location.href = fallbackUrl; }
-                    return;
-                  }
-                  if (location.pathname !== '/') sdShowHomeSnap();
-                  var want = 'Главная';
-                  var all = document.querySelectorAll('button[aria-label], a[aria-label]');
-                  for (var i = 0; i < all.length; i++) {
-                    if ((all[i].getAttribute('aria-label') || '') === want) { all[i].click(); return; }
-                  }
-                  if (kind === 'home') { var h = document.querySelector('[data-testid="home-button"]'); if (h) h.click(); }
+                  if (window.__sdLfsClose) window.__sdLfsClose();
+                  if (document.documentElement.classList.contains('sd-npv-open')) routes.closePlayer();
+                  var path = kind === 'home' ? '/' : kind === 'search' ? '/search' : '/collection/tracks';
+                  if (location.pathname === path && !location.search) return;
+                  try {
+                    history.pushState({}, '', path);
+                    window.dispatchEvent(new PopStateEvent('popstate', {state:history.state}));
+                  } catch (e) { location.href = path; }
                 });
-                // --- v1.77: мгновенный возврат на Главную — показываем снимок, пока React рисует ---
-                var sdHomeSnap = null;
-                var sdSavedHomeSnap = null;
-                var sdHomeRaw = null;
-                try { sdHomeRaw = localStorage.getItem('sdHomeSnapV1'); } catch (e) {}
-                function sdParseSavedHomeSnap() {
-                  if (sdSavedHomeSnap || !sdHomeRaw) return;
-                  try {
-                    var sdObjSnap = JSON.parse(sdHomeRaw);
-                    if (sdObjSnap && sdObjSnap.html && (Date.now() - (sdObjSnap.ts || 0) < 12 * 3600 * 1000)) sdSavedHomeSnap = sdObjSnap;
-                    else { localStorage.removeItem('sdHomeSnapV1'); sdHomeRaw = null; }
-                  } catch (e) {}
-                }
-                try {
-                  if (window.requestIdleCallback) requestIdleCallback(function () { sdParseSavedHomeSnap(); }, { timeout: 2000 });
-                  else setTimeout(sdParseSavedHomeSnap, 1500);
-                } catch (e) {}
-                var sdSnapLayer = null;
-                var sdSnapTimer = null;
-                var sdSnapFor = null;
-                function sdHomeScroller() {
-                  var m = document.querySelector('main');
-                  var sc = m && m.parentElement && m.parentElement.parentElement;
-                  if (!sc) return null;
-                  if (getComputedStyle(sc).overflowY !== 'scroll') return null;
-                  return sc;
-                }
-                function sdCaptureHomeSnap(force) {
-                  try {
-                    if (!force && location.pathname !== '/') return;
-                    if (document.body.querySelector('[data-testid="skeleton-shortcut"]')) return;
-                    var sc = sdHomeScroller();
-                    var m = document.querySelector('main');
-                    if (!sc || !m) return;
-                    var r = m.getBoundingClientRect();
-                    if (!r.width || !r.height) return;
-                    sdHomeSnap = { node: sc.cloneNode(true), scrollTop: sc.scrollTop, x: r.x, y: r.y, w: r.width, h: r.height };
-                    var sdSnapToSave = sdHomeSnap;
-                    setTimeout(function () {
-                      try {
-                        localStorage.setItem('sdHomeSnapV1', JSON.stringify({ html: sdSnapToSave.node.outerHTML, top: sdSnapToSave.scrollTop, x: sdSnapToSave.x, y: sdSnapToSave.y, w: sdSnapToSave.w, h: sdSnapToSave.h, ts: Date.now() }));
-                      } catch (e) {}
-                    }, 400);
-                  } catch (e) {}
-                }
-                function sdHideHomeSnap() {
-                  try { if (sdSnapLayer && sdSnapLayer.parentNode) sdSnapLayer.parentNode.removeChild(sdSnapLayer); } catch (e) {}
-                  sdSnapLayer = null;
-                  sdSnapFor = null;
-                  if (sdSnapTimer) { clearInterval(sdSnapTimer); sdSnapTimer = null; }
-                  try { if (window.__sdNpvUpdate) window.__sdNpvUpdate(); } catch (e) {}
-                }
-                function sdShowHomeSnap(force) {
-                  try {
-                    sdParseSavedHomeSnap();
-                    if (!sdHomeSnap && sdSavedHomeSnap) {
-                      try {
-                        var sdWrap = document.createElement('div');
-                        sdWrap.innerHTML = sdSavedHomeSnap.html;
-                        var sdNd = sdWrap.firstElementChild;
-                        if (sdNd) sdHomeSnap = { node: sdNd, scrollTop: sdSavedHomeSnap.top || 0, x: sdSavedHomeSnap.x, y: sdSavedHomeSnap.y, w: sdSavedHomeSnap.w, h: sdSavedHomeSnap.h };
-                      } catch (e) {}
-                    }
-                    if (!sdHomeSnap || sdSnapLayer) return;
-                    if (!force && location.pathname === '/') return;
-                    var clone = sdHomeSnap.node.cloneNode(true);
-                    clone.style.width = '100%';
-                    clone.style.height = '100%';
-                    var layer = document.createElement('div');
-                    layer.id = 'sd-home-snap';
-                    layer.style.cssText = 'position:fixed;left:' + sdHomeSnap.x + 'px;top:' + sdHomeSnap.y + 'px;width:' + sdHomeSnap.w + 'px;height:' + sdHomeSnap.h + 'px;z-index:400;background:#000;overflow:hidden;pointer-events:none;';
-                    layer.appendChild(clone);
-                    (document.documentElement || document.body).appendChild(layer);
-                    clone.scrollTop = sdHomeSnap.scrollTop || 0;
-                    sdSnapLayer = layer;
-                    sdSnapFor = '/';
-                    var t0 = Date.now();
-                    sdSnapTimer = setInterval(function () {
-                      try {
-                        var ready = location.pathname === '/' && document.body.querySelectorAll('main section[data-testid="component-shelf"]').length > 0 && !document.body.querySelector('[data-testid="skeleton-shortcut"]') && (document.body.textContent || '').indexOf('Слушаем дальше') >= 0;
-                        if (ready || Date.now() - t0 > 6000) sdHideHomeSnap();
-                      } catch (e) { sdHideHomeSnap(); }
-                    }, 80);
-                  } catch (e) {}
-                }
-                var sdLibSnap = null;
-                var sdSavedLibSnap = null;
-                var sdLibRaw = null;
-                try { sdLibRaw = localStorage.getItem('sdLibSnapV1'); } catch (e) {}
-                function sdParseSavedLibSnap() {
-                  if (sdSavedLibSnap || !sdLibRaw) return;
-                  try {
-                    var sdObjLib = JSON.parse(sdLibRaw);
-                    if (sdObjLib && sdObjLib.html && (Date.now() - (sdObjLib.ts || 0) < 12 * 3600 * 1000)) sdSavedLibSnap = sdObjLib;
-                    else { localStorage.removeItem('sdLibSnapV1'); sdLibRaw = null; }
-                  } catch (e) {}
-                }
-                try {
-                  if (window.requestIdleCallback) requestIdleCallback(function () { sdParseSavedLibSnap(); }, { timeout: 2000 });
-                  else setTimeout(sdParseSavedLibSnap, 1500);
-                } catch (e) {}
-                function sdCaptureLibSnap(force) {
-                  try {
-                    if (!force && location.pathname !== '/collection/tracks') return;
-                    if (!document.body.querySelector('main [data-testid="playlist-page"]')) return;
-                    if (document.body.querySelectorAll('main [data-testid="tracklist-row"]').length === 0) return;
-                    var sc = sdHomeScroller();
-                    var m = document.querySelector('main');
-                    if (!sc || !m) return;
-                    var r = m.getBoundingClientRect();
-                    if (!r.width || !r.height) return;
-                    sdLibSnap = { node: sc.cloneNode(true), scrollTop: sc.scrollTop, x: r.x, y: r.y, w: r.width, h: r.height };
-                    var sdLibToSave = sdLibSnap;
-                    setTimeout(function () {
-                      try {
-                        localStorage.setItem('sdLibSnapV1', JSON.stringify({ html: sdLibToSave.node.outerHTML, top: sdLibToSave.scrollTop, x: sdLibToSave.x, y: sdLibToSave.y, w: sdLibToSave.w, h: sdLibToSave.h, ts: Date.now() }));
-                      } catch (e) {}
-                    }, 400);
-                  } catch (e) {}
-                }
-                function sdShowLibSnap(force) {
-                  try {
-                    sdParseSavedLibSnap();
-                    if (!sdLibSnap && sdSavedLibSnap) {
-                      try {
-                        var sdWrapLib = document.createElement('div');
-                        sdWrapLib.innerHTML = sdSavedLibSnap.html;
-                        var sdNdLib = sdWrapLib.firstElementChild;
-                        if (sdNdLib) sdLibSnap = { node: sdNdLib, scrollTop: sdSavedLibSnap.top || 0, x: sdSavedLibSnap.x, y: sdSavedLibSnap.y, w: sdSavedLibSnap.w, h: sdSavedLibSnap.h };
-                      } catch (e) {}
-                    }
-                    if (!sdLibSnap || sdSnapLayer) return;
-                    if (!force && location.pathname !== '/collection/tracks') return;
-                    var clone = sdLibSnap.node.cloneNode(true);
-                    clone.style.width = '100%';
-                    clone.style.height = '100%';
-                    var layer = document.createElement('div');
-                    layer.id = 'sd-lib-snap';
-                    layer.style.cssText = 'position:fixed;left:' + sdLibSnap.x + 'px;top:' + sdLibSnap.y + 'px;width:' + sdLibSnap.w + 'px;height:' + sdLibSnap.h + 'px;z-index:400;background:#000;overflow:hidden;pointer-events:none;';
-                    layer.appendChild(clone);
-                    (document.documentElement || document.body).appendChild(layer);
-                    clone.scrollTop = sdLibSnap.scrollTop || 0;
-                    sdSnapLayer = layer;
-                    sdSnapFor = '/collection/tracks';
-                    var t0 = Date.now();
-                    sdSnapTimer = setInterval(function () {
-                      try {
-                        var ready = location.pathname === '/collection/tracks' && !!document.body.querySelector('main [data-testid="playlist-page"]') && document.body.querySelectorAll('main [data-testid="tracklist-row"]').length > 0;
-                        if (ready || Date.now() - t0 > 6000) sdHideHomeSnap();
-                      } catch (e) { sdHideHomeSnap(); }
-                    }, 80);
-                  } catch (e) {}
-                }
-                var sdPageSnaps = {};
-                function sdIsCardPath(p) { return /^\/(album|playlist)\//.test(p || ''); }
-                function sdCapturePageSnap(path) {
-                  try {
-                    if (!sdIsCardPath(path)) return;
-                    if (!document.body.querySelector('main [data-testid="album-page"], main [data-testid="playlist-page"]')) return;
-                    if (document.body.querySelectorAll('main [data-testid="tracklist-row"]').length === 0) return;
-                    var sc = sdHomeScroller();
-                    var m = document.querySelector('main');
-                    if (!sc || !m) return;
-                    var r = m.getBoundingClientRect();
-                    if (!r.width || !r.height) return;
-                    sdPageSnaps[path] = { node: sc.cloneNode(true), scrollTop: sc.scrollTop, x: r.x, y: r.y, w: r.width, h: r.height };
-                    var keys = Object.keys(sdPageSnaps);
-                    while (keys.length > 3) { delete sdPageSnaps[keys.shift()]; }
-                    var sdPageToSave = sdPageSnaps[path];
-                    setTimeout(function () {
-                      try {
-                        var sdPk = [];
-                        for (var i3 = 0; i3 < localStorage.length; i3++) {
-                          var k3 = localStorage.key(i3);
-                          if (k3 && k3.indexOf('sdPageSnapV1:') === 0 && k3 !== 'sdPageSnapV1:' + path) sdPk.push(k3);
-                        }
-                        while (sdPk.length >= 4) { localStorage.removeItem(sdPk.shift()); }
-                        localStorage.setItem('sdPageSnapV1:' + path, JSON.stringify({ html: sdPageToSave.node.outerHTML, top: sdPageToSave.scrollTop, x: sdPageToSave.x, y: sdPageToSave.y, w: sdPageToSave.w, h: sdPageToSave.h, ts: Date.now() }));
-                      } catch (e) {}
-                    }, 400);
-                  } catch (e) {}
-                }
-                function sdShowPageSnap(path) {
-                  try {
-                    if (!sdPageSnaps[path]) {
-                      try {
-                        var sdRawPage = localStorage.getItem('sdPageSnapV1:' + path);
-                        if (sdRawPage) {
-                          var sdObjPage = JSON.parse(sdRawPage);
-                          if (sdObjPage && sdObjPage.html && (Date.now() - (sdObjPage.ts || 0) < 12 * 3600 * 1000)) {
-                            var sdWp = document.createElement('div');
-                            sdWp.innerHTML = sdObjPage.html;
-                            var sdNp = sdWp.firstElementChild;
-                            if (sdNp) sdPageSnaps[path] = { node: sdNp, scrollTop: sdObjPage.top || 0, x: sdObjPage.x, y: sdObjPage.y, w: sdObjPage.w, h: sdObjPage.h };
-                          } else localStorage.removeItem('sdPageSnapV1:' + path);
-                        }
-                      } catch (e) {}
-                    }
-                    var snap = sdPageSnaps[path];
-                    if (!snap || sdSnapLayer) return;
-                    var clone = snap.node.cloneNode(true);
-                    clone.style.width = '100%';
-                    clone.style.height = '100%';
-                    var layer = document.createElement('div');
-                    layer.id = 'sd-page-snap';
-                    layer.style.cssText = 'position:fixed;left:' + snap.x + 'px;top:' + snap.y + 'px;width:' + snap.w + 'px;height:' + snap.h + 'px;z-index:400;background:#000;overflow:hidden;pointer-events:none;';
-                    layer.appendChild(clone);
-                    (document.documentElement || document.body).appendChild(layer);
-                    clone.scrollTop = snap.scrollTop || 0;
-                    sdSnapLayer = layer;
-                    sdSnapFor = path;
-                    var t0 = Date.now();
-                    sdSnapTimer = setInterval(function () {
-                      try {
-                        var ready = location.pathname === path && !!(document.body.querySelector('main [data-testid="album-page"], main [data-testid="playlist-page"]')) && document.body.querySelectorAll('main [data-testid="tracklist-row"]').length > 0;
-                        if (ready || Date.now() - t0 > 6000) sdHideHomeSnap();
-                      } catch (e) { sdHideHomeSnap(); }
-                    }, 80);
-                  } catch (e) {}
-                }
-                window.__sdSnapDbg = function () { return { has: !!sdHomeSnap, lib: !!sdLibSnap, pages: Object.keys(sdPageSnaps), layer: !!sdSnapLayer, x: sdHomeSnap ? sdHomeSnap.x : null, hist: sdHistPath }; };
-                // v1.78: снимок Главной также при уходе в карточку (pushState) и возврате «Назад» (popstate)
-                var sdHistPath = location.pathname;
-                function sdOnHistChange() {
-                  try {
-                    var np = location.pathname;
-                    if (np === sdHistPath) return;
-                    var prev = sdHistPath;
-                    sdHistPath = np;
-                    // v2.15: SPA-переход (pushState/replaceState/popstate) — сразу меняем
-                    // html.sd-home/sd-search/sd-tracks и шапку, не ждём тика 1200 мс.
-                    try { markActive(); } catch (e) {}
-                    if (prev === '/' && np !== '/') sdCaptureHomeSnap(true);
-                    if (np === '/' && prev !== '/') sdShowHomeSnap(true);
-                    if (prev === '/collection/tracks' && np !== '/collection/tracks') sdCaptureLibSnap(true);
-                    if (np === '/collection/tracks' && prev !== '/collection/tracks') sdShowLibSnap(true);
-                    if (sdIsCardPath(prev)) sdCapturePageSnap(prev);
-                    if (sdIsCardPath(np)) sdShowPageSnap(np);
-                    if (sdSnapLayer && sdSnapFor !== np) sdHideHomeSnap();
-                  } catch (e) {}
-                }
-                try {
-                  var sdOrigPush = history.pushState;
-                  history.pushState = function () { var r = sdOrigPush.apply(history, arguments); sdOnHistChange(); return r; };
-                  var sdOrigReplace = history.replaceState;
-                  history.replaceState = function () { var r = sdOrigReplace.apply(history, arguments); sdOnHistChange(); return r; };
-                  window.addEventListener('popstate', sdOnHistChange);
-                } catch (e) {}
-                // The WebView keeps a desktop layout even on phones. Track the visible
-                // height independently of Spotify's asynchronously mounted footer.
-                function place() {
-                  var vp = window.visualViewport;
-                  var height = vp ? vp.height : window.innerHeight;
-                  if (height > 0) document.documentElement.style.setProperty('--sd-view', height + 'px');
-                  if (document.documentElement.classList.contains('sd-npv-open')) {
-                    var width = vp ? vp.width : window.innerWidth;
-                    if (width > 0) document.documentElement.style.setProperty('--sd-npv-w', width + 'px');
-                    if (height > 0) document.documentElement.style.setProperty('--sd-npv-h', height + 'px');
-                  }
-                }
-                place();
-                window.addEventListener('resize', place);
-                if (window.visualViewport) window.visualViewport.addEventListener('resize', place);
                 nav.setAttribute('role', 'navigation');
                 nav.setAttribute('aria-label', 'Основные разделы');
-                // v2.15: сразу применяем маршрут (sd-home/sd-search/sd-tracks + шапка),
-                // не дожидаясь первого тика setInterval(markActive, 1200).
-                try { markActive(); } catch (e) {}
               }
+              // The WebView keeps a desktop layout even on phones. Track the visible
+              // height independently of Spotify's asynchronously mounted footer.
+              function place() {
+                var vp = window.visualViewport;
+                var height = vp ? vp.height : window.innerHeight;
+                if (height > 0) document.documentElement.style.setProperty('--sd-view', height + 'px');
+                if (document.documentElement.classList.contains('sd-npv-open')) {
+                  var width = vp ? vp.width : window.innerWidth;
+                  if (width > 0) document.documentElement.style.setProperty('--sd-npv-w', width + 'px');
+                  if (height > 0) document.documentElement.style.setProperty('--sd-npv-h', height + 'px');
+                }
+              }
+              if (document.documentElement) place();
+              window.addEventListener('resize', place);
+              if (window.visualViewport) window.visualViewport.addEventListener('resize', place);
               var sdLastPath = null;
-              build();
-              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
-              setTimeout(build, 1500);
-              setTimeout(build, 5000);
-                function markActive() {
+              function markActive() {
+                if (!document.body) return;
+                build();
+                if (!document.documentElement.style.getPropertyValue('--sd-view')) place();
                   var navEl = document.getElementById('sd-bottom-nav');
                   if (!navEl) return;
-                  var p = location.pathname;
-                  // v2.06: запоминаем последнее место (страница + скролл) для возврата после reload/перезапуска
-                  try {
-                    if (Date.now() >= (window.__sdLocHoldUntil || 0) && document.querySelector('main') &&
-                        !document.documentElement.classList.contains('sd-error') && !location.search) {
-                      var sdMainEl = document.querySelector('main');
-                      var sdScEl = sdMainEl && sdMainEl.parentElement ? sdMainEl.parentElement.parentElement : null;
-                      var sdLocU = location.pathname;
-                      var sdLocY = sdScEl ? Math.round(sdScEl.scrollTop || 0) : 0;
-                      var sdLocKey = sdLocU + '|' + sdLocY;
-                      if (window.__sdLocLast !== sdLocKey) {
-                        window.__sdLocLast = sdLocKey;
-                        localStorage.setItem('sdLastLocV1', JSON.stringify({ u: sdLocU, y: sdLocY, t: Date.now() }));
-                      }
-                    }
-                  } catch (e) {}
+                var p = routes.path();
                   if (p !== sdLastPath) {
                     sdLastPath = p;
                     document.documentElement.classList.remove('sd-hdr-hide');
                     if (window.__sdHdrScroll) { window.__sdHdrScroll.last = 0; window.__sdHdrScroll.hidden = false; }
                   }
-                  var cur = p.indexOf('/search') === 0 ? 'search' : (p === '/' ? 'home' : 'library');
+                var cur = routes.tab();
                   var btns = navEl.querySelectorAll('button[data-nav]');
                   for (var j = 0; j < btns.length; j++) {
                     var active = btns[j].getAttribute('data-nav') === cur;
@@ -1386,13 +1019,7 @@ class MainActivity : AppCompatActivity() {
                   // --- v1.94: мобильные шапки (Главная / внутренние страницы) ---
                   var root = document.documentElement;
                   var isHome = p === '/';
-                  var isSearch = p.indexOf('/search') === 0;
-                  var isTracks = isSearch || p.indexOf('/collection') === 0 ||
-                    p.indexOf('/playlist/') === 0 || p.indexOf('/album/') === 0 ||
-                    p.indexOf('/artist/') === 0;
-                  root.classList.toggle('sd-home', isHome);
-                  root.classList.toggle('sd-search', isSearch);
-                  root.classList.toggle('sd-tracks', isTracks);
+                var isSearch = root.classList.contains('sd-search');
                   var avLink2 = document.querySelector('[data-testid="user-widget-link"]');
                   var ini2 = ((avLink2 && (avLink2.textContent || '')) || 'K').trim().slice(0, 1) || 'K';
                   var hdr = document.getElementById('sd-home-header');
@@ -1424,9 +1051,7 @@ class MainActivity : AppCompatActivity() {
                       if (bk) bk.addEventListener('click', function () { if (window.history.length > 1) window.history.back(); else location.href = '/'; });
                     }
                     var ttl = phdr.querySelector('.ttl');
-                    var h1s = document.querySelector('main h1');
-                    var ttlText = h1s ? (h1s.textContent || '').trim() : '';
-                    if (!ttlText) ttlText = 'Spotify';
+                  var ttlText = routes.title();
                     if (ttl && ttl.textContent !== ttlText) ttl.textContent = ttlText;
                     var avEl2 = phdr.querySelector('.av');
                     if (avEl2 && avEl2.textContent !== ini2) avEl2.textContent = ini2;
@@ -1459,12 +1084,7 @@ class MainActivity : AppCompatActivity() {
                       sdBackFloat.addEventListener('click', function () {
                         if (document.getElementById('sd-lyrics-screen')) { if (window.__sdLfsClose) window.__sdLfsClose(); return; }
                         if (document.documentElement.classList.contains('sd-npv-open')) {
-                          var vb = document.querySelectorAll('button[aria-label]');
-                          for (var vi = 0; vi < vb.length; vi++) {
-                            // v2.14: кнопка Spotify «Скрыть экран» может иметь offsetParent=null/0×0
-                            // (рекламный экран) — клик по ней всё равно работает и сворачивает ad/Now Playing.
-                            if (/Скрыть экран/i.test(vb[vi].getAttribute('aria-label') || '')) { vb[vi].click(); return; }
-                          }
+                        if (routes.closePlayer()) return;
                         }
                         if (window.history.length > 1) window.history.back();
                         else if (location.pathname !== '/') location.href = '/';
@@ -1477,58 +1097,7 @@ class MainActivity : AppCompatActivity() {
                     document.documentElement.classList.remove('sd-has-float');
                   }
                 }
-                setInterval(markActive, 1200);
-                // v2.15: не ждём первого тика 1200 мс на старте/перезагрузке.
-                try { markActive(); } catch (e) {}
-                // v2.06: после reload/перезапуска на "/" вернуть на сохранённую страницу; скролл восстановить
-                try {
-                  var sdRlRaw = localStorage.getItem('sdLastLocV1');
-                  var firstVisit = !sessionStorage.getItem('sdVisitedV3');
-                  sessionStorage.setItem('sdVisitedV3', '1');
-                  if (sdRlRaw) {
-                    var sdRl = JSON.parse(sdRlRaw);
-                    if (sdRl && sdRl.u && (Date.now() - (sdRl.t || 0) < 24 * 3600 * 1000)) {
-                      var sdRlCur = location.pathname + location.search;
-                      // Only restore an internal route once on a clean launch.
-                      // Never replace a deep link, login callback or error fallback.
-                      var restore = firstVisit && sdRlCur === '/' &&
-                        /^\/(?:collection(?:\/tracks)?|search|(?:playlist|album|artist)\/[a-zA-Z0-9]+)$/.test(sdRl.u);
-                      if (restore || sdRlCur === sdRl.u && sdRl.y > 0) {
-                        window.__sdLocHoldUntil = Date.now() + 15000;
-                        var sdRlTries = 0;
-                        var sdRlTimer = setInterval(function () {
-                          sdRlTries++;
-                          if (restore && location.pathname === '/' && document.querySelector('main') &&
-                              !document.documentElement.classList.contains('sd-error')) {
-                            restore = false;
-                            try {
-                              history.replaceState(history.state, '', sdRl.u);
-                              window.dispatchEvent(new PopStateEvent('popstate'));
-                            } catch (_) {}
-                            return;
-                          }
-                          if ((!restore && location.pathname + location.search !== sdRl.u) ||
-                              (restore && location.pathname !== '/') || sdRlTries > 30) {
-                            clearInterval(sdRlTimer);
-                            window.__sdLocHoldUntil = 0;
-                            return;
-                          }
-                          if (restore) return;
-                          try {
-                            var sdRm = document.querySelector('main');
-                            var sdRs = sdRm && sdRm.parentElement ? sdRm.parentElement.parentElement : null;
-                            if (sdRs && sdRs.scrollHeight > sdRs.clientHeight + sdRl.y) sdRs.scrollTop = sdRl.y;
-                            if (sdRs && Math.abs(sdRs.scrollTop - sdRl.y) < 20) {
-                              clearInterval(sdRlTimer);
-                              window.__sdLocHoldUntil = 0;
-                            }
-                          } catch (e) {}
-
-                        }, 500);
-                      }
-                    }
-                  }
-                } catch (e) {}
+              routes.bindNav(markActive);
                 // v1.94: шапка прячется при скролле вниз и возвращается при скролле вверх
                 if (!window.__sdHdrScrollBound) {
                   window.__sdHdrScrollBound = true;
@@ -1559,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
             // CSS показывает узел fixed на весь visualViewport. DOM НЕ переносим (React-события целы).
             (function () {
               var wasOpen = false;
-              var npvTick = 0;
+              if (!window.__sdRoutes) return;
               // v1.98: Figma-панель внутри карточки Now Playing — прогресс, таймкоды, контролы.
               function sdFigTime(ms) { var s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
               function sdFigSvg(d) { return '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="' + d + '"/></svg>'; }
@@ -1616,11 +1185,11 @@ class MainActivity : AppCompatActivity() {
                   var target = null;
                   for (var li = 0; li < items.length; li++) {
                     var ltx = (items[li].textContent || '').trim();
-                    if (ltx.indexOf('Любимые треки') >= 0 && /^(Добавить|Удалить)/.test(ltx)) { target = items[li]; break; }
+                    if (/Любимые треки|Liked Songs/i.test(ltx) && /^(Добавить|Удалить|Add|Remove|Save)/i.test(ltx)) { target = items[li]; break; }
                   }
                   if (target) {
                     clearInterval(lkTimer);
-                    var wasRemove = /^Удалить/.test((target.textContent || '').trim());
+                    var wasRemove = /^(Удалить|Remove)/i.test((target.textContent || '').trim());
                     target.click();
                     sdFigLikeBusy = false;
                     window.__sdLiked = !wasRemove;
@@ -1685,39 +1254,17 @@ class MainActivity : AppCompatActivity() {
                 });
               }
               }
-              // v2.03: подтянуть состояние лайка при открытии карточки (трек уже в «Любимых треках»)
-              function sdFigSyncLike() {
-                if (sdFigLikeBusy || window.__sdLiked !== undefined) return;
-                var mb = document.querySelector('[data-sd-npvmore] button[data-testid="more-button"]');
-                if (!mb) return;
-                sdFigLikeBusy = true;
-                mb.click();
-                var stry = 0;
-                var stm = setInterval(function () {
-                  stry++;
-                  var items = document.querySelectorAll('[role="menuitem"]');
-                  var found = null;
-                  for (var si = 0; si < items.length; si++) {
-                    var stx = (items[si].textContent || '').trim();
-                    if (stx.indexOf('Любимые треки') >= 0 && /^(Добавить|Удалить)/.test(stx)) { found = stx; break; }
-                  }
-                  if (found) {
-                    clearInterval(stm);
-                    window.__sdLiked = /^Удалить/.test(found);
-                    var shb = document.querySelector('.sd-fig-heart');
-                    if (shb) {
-                      shb.classList.toggle('sd-liked', window.__sdLiked);
-                      shb.textContent = window.__sdLiked ? '♥' : '♡';
-                      shb.setAttribute('aria-label', window.__sdLiked ? 'Удалить из любимых треков' : 'Добавить в любимые треки');
-                    }
-                    try { mb.click(); } catch (e) {}
-                    sdFigLikeBusy = false;
-                  } else if (stry > 20) {
-                    clearInterval(stm);
-                    try { mb.click(); } catch (e) {}
-                    sdFigLikeBusy = false;
-                  }
-                }, 100);
+              // Never open the context menu just to read state during a transition.
+              function sdFigSyncLike(heart) {
+                if (sdFigLikeBusy || !heart) return;
+                var native = document.querySelector('[data-testid="now-playing-bar"] [data-testid="add-button"], [data-npv-root] [data-testid="add-button"]');
+                var state = native && (native.getAttribute('aria-checked') || native.getAttribute('aria-pressed'));
+                if (state === 'true' || state === 'false') window.__sdLiked = state === 'true';
+                var liked = window.__sdLiked === true;
+                var icon = liked ? '♥' : '♡';
+                if (heart.textContent !== icon) heart.textContent = icon;
+                heart.classList.toggle('sd-liked', liked);
+                heart.setAttribute('aria-label', liked ? 'Удалить из любимых треков' : 'Добавить в любимые треки');
               }
               function sdFigPaint(panel) {
                 if (!panel) return;
@@ -1790,10 +1337,12 @@ class MainActivity : AppCompatActivity() {
               }
               function npvUpdate() {
                 if (document.visibilityState === 'hidden') return;
-                npvTick = (npvTick + 1) % 4;
-                var panelAside = document.querySelector('aside:not([data-testid="now-playing-bar"])');
-                var anc = panelAside ? panelAside.closest('[aria-hidden]') : null;
-                var open = !!(panelAside && anc && anc.getAttribute('aria-hidden') === 'false');
+                var sdNr = document.querySelector('[data-npv-root="true"]');
+                var panelAside = (sdNr && sdNr.closest('aside')) || document.querySelector('aside:not([data-testid="now-playing-bar"])');
+                var anc = panelAside && panelAside.closest('[aria-hidden]');
+                var sdContent = sdNr && sdNr.children[1]?.firstElementChild?.firstElementChild;
+                var open = !!(anc && anc.getAttribute('aria-hidden') === 'false' &&
+                  (!sdNr || sdContent?.children[1]?.children[1]));
                 var html = document.documentElement;
                 // Прячем зелёную строку «Играет здесь: <устройство>» внутри now-playing bar —
                 // она обрезается и дублирует инфу.
@@ -1804,16 +1353,6 @@ class MainActivity : AppCompatActivity() {
                     var ch = barEl.children[i];
                     if (!ch.querySelector('button') && ch.style.display !== 'none' && (ch.textContent || '').indexOf('Играет здесь') >= 0) {
                       ch.style.setProperty('display', 'none', 'important');
-                    }
-                  }
-                }
-                // «Показать все» рядом с h2 съедает место — заголовки обрезаются. В мобильном
-                // референсе этих ссылок нет; скрываем их, чтобы заголовки влезали целиком.
-                if (npvTick === 0) {
-                  var seeAll = document.querySelectorAll('main button, main a');
-                  for (var k = 0; k < seeAll.length; k++) {
-                    if ((seeAll[k].textContent || '').trim() === 'Показать все' && !seeAll[k].classList.contains('sd-seeall')) {
-                      seeAll[k].classList.add('sd-seeall');
                     }
                   }
                 }
@@ -1837,8 +1376,6 @@ class MainActivity : AppCompatActivity() {
                   // v1.97: Figma-style Now Playing — крупная обложка по центру с тенью,
                   // только название/артист (lyrics/кредиты/очередь скрыты), фон — градиент из арта.
                   try {
-                    var sdNr = document.querySelector('[data-npv-root="true"]');
-                    var sdContent = sdNr && sdNr.children[1] && sdNr.children[1].children[0] ? sdNr.children[1].children[0].children[0] : null;
                     if (sdContent && sdContent.children.length >= 2) {
                       var sdCover = sdContent.children[0];
                       var sdInfo = sdContent.children[1];
@@ -1856,7 +1393,6 @@ class MainActivity : AppCompatActivity() {
                         window.__sdLikedTitle = sdLikeTitle;
                         window.__sdLiked = undefined;
                       }
-                      if (window.__sdLiked === undefined && !sdFigLikeBusy) sdFigSyncLike();
                       if (sdTitleEl && !sdTitleEl.querySelector('.sd-fig-heart')) {
                         var sdLikeBtn = document.createElement('button');
                         sdLikeBtn.className = 'sd-fig-heart';
@@ -1870,7 +1406,7 @@ class MainActivity : AppCompatActivity() {
                         sdLikeBtn.addEventListener('click', function (ev) { ev.stopPropagation(); sdFigLike(sdLikeBtn); });
                         sdTitleEl.appendChild(sdLikeBtn);
                       }
-                      // v1.98: Figma-панель — прогресс, таймкоды, shuffle/prev/play/next/repeat
+                      if (sdTitleEl) sdFigSyncLike(sdTitleEl.querySelector('.sd-fig-heart'));
                       var sdFigPanelEl = sdInfo.querySelector('#sd-fig-panel');
                       if (!sdFigPanelEl) {
                         sdFigPanelEl = document.createElement('div');
@@ -1930,6 +1466,7 @@ class MainActivity : AppCompatActivity() {
                         if (sdArt !== window.__sdFigArt) {
                           window.__sdFigArt = sdArt;
                           fetch(sdArt).then(function (r) { return r.blob(); }).then(function (blob) { return createImageBitmap(blob); }).then(function (bmp) {
+                          if (sdArt !== window.__sdFigArt) { bmp.close(); return; }
                             try {
                               var cv = document.createElement('canvas'); cv.width = 6; cv.height = 6;
                               var cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0, 6, 6);
@@ -2004,7 +1541,7 @@ class MainActivity : AppCompatActivity() {
               document.addEventListener('click', function (ev) {
                 var lyExp = ev.target && ev.target.closest ? ev.target.closest('.sd-fig-lyrics-block button') : null;
                 if (!lyExp) return;
-                if ((lyExp.textContent || '').trim() !== 'Развернуть') return;
+                if (!/^(Развернуть|Expand)$/i.test((lyExp.textContent || '').trim())) return;
                 var lfsTry = 0;
                 var lfsTm = setInterval(function () {
                   lfsTry++;
@@ -2012,10 +1549,9 @@ class MainActivity : AppCompatActivity() {
                   else if (lfsTry > 10) { clearInterval(lfsTm); }
                 }, 200);
               });
-              window.__sdNpvUpdate = function () { npvTick = 3; npvUpdate(); };
-               setInterval(npvUpdate, 1200);
-              window.addEventListener('resize', npvUpdate);
-              if (window.visualViewport) window.visualViewport.addEventListener('resize', npvUpdate);
+              window.__sdNpvUpdate = npvUpdate;
+              window.__sdPaintPlayer = function () { sdFigPaint(document.getElementById('sd-fig-panel')); };
+              window.__sdRoutes.bindPlayer(npvUpdate);
             })();
           } catch (e) {}
           try {
@@ -2220,7 +1756,7 @@ class MainActivity : AppCompatActivity() {
                   sdBarEl.style.setProperty('--sd-progress', Math.max(0, Math.min(1, sdFrac)).toFixed(3));
                 }
               } catch (e) {}
-              try { window.__sdLastState = { playing: !!playing, positionMs: positionMs, durationMs: durationMs }; } catch (e) {}
+              try { window.__sdLastState = { playing: !!playing, positionMs: positionMs, durationMs: durationMs }; if (window.__sdPaintPlayer) window.__sdPaintPlayer(); } catch (e) {}
               window.SpotifyDesktop.postMessage(JSON.stringify({
                 t: 'state',
                 playing: !!playing,

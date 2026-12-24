@@ -7,7 +7,7 @@ const { chromium } = require('playwright-core');
 const read = file => fs.readFileSync(path.join(__dirname, '../app/src/main', file), 'utf8');
 const source = read('java/com/spotify/desktop/mobile/MainActivity.kt');
 const script = name => source.split('private val ' + name + ': String = """')[1].split('"""')[0];
-const shell = [read('assets/mobile.js'), script('desktopDocumentStartScript'), script('playbackMonitorScript')].join('\n');
+const shell = [read('assets/mobile.js'), read('assets/routes.js'), script('desktopDocumentStartScript'), script('playbackMonitorScript')].join('\n');
 const base = 'https://open.spotify.com';
 const player = '<main>Home</main><div data-testid="now-playing-bar">' +
   '<button aria-label="Pause" data-testid="control-button-playpause">Pause</button>' +
