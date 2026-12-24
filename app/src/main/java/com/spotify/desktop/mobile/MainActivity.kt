@@ -1470,6 +1470,35 @@ class MainActivity : AppCompatActivity() {
                       });
                     }
                   }
+                  // v1.96: плавающая кнопка «Назад» — если нет видимой page-шапки
+                  // (Главная, Поиск, полноэкранный Now Playing).
+                  var sdBackFloat = document.getElementById('sd-back-float');
+                  var sdPageHdrExists = !!document.getElementById('sd-page-header');
+                  var sdNpvNow = document.documentElement.classList.contains('sd-npv-open');
+                  if (!sdPageHdrExists || sdNpvNow) {
+                    if (!sdBackFloat) {
+                      sdBackFloat = document.createElement('button');
+                      sdBackFloat.id = 'sd-back-float';
+                      sdBackFloat.setAttribute('aria-label', 'Назад');
+                      sdBackFloat.textContent = '‹';
+                      (document.documentElement || document.body).appendChild(sdBackFloat);
+                      sdBackFloat.addEventListener('click', function () {
+                        if (document.documentElement.classList.contains('sd-npv-open')) {
+                          var vb = document.querySelectorAll('button[aria-label]');
+                          for (var vi = 0; vi < vb.length; vi++) {
+                            if (/Скрыть экран/i.test(vb[vi].getAttribute('aria-label') || '') && vb[vi].offsetParent) { vb[vi].click(); return; }
+                          }
+                        }
+                        if (window.history.length > 1) window.history.back();
+                        else if (location.pathname !== '/') location.href = '/';
+                      });
+                    }
+                    sdBackFloat.style.setProperty('display', 'flex', 'important');
+                    document.documentElement.classList.add('sd-has-float');
+                  } else {
+                    if (sdBackFloat) sdBackFloat.style.setProperty('display', 'none', 'important');
+                    document.documentElement.classList.remove('sd-has-float');
+                  }
                   // --- чипы фильтров: чуть уменьшить ТОЛЬКО их строку, чтобы влезли все 4 ---
                   // textContent (без layout); после успеха больше не сканируем до смены пути.
                   if (!sdChipsDone) {

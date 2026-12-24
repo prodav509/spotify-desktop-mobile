@@ -246,15 +246,11 @@ body {
    Оставляем обложку/название/исполнитель, play/pause и next.
    Всё остальное — в полноэкранном Now Playing. */
 [data-testid="now-playing-bar"] { position: relative !important; }
-[data-testid="now-playing-bar"] [data-testid="control-button-skip-back"],
 [data-testid="now-playing-bar"] [data-testid="control-button-repeat"],
 [data-testid="now-playing-bar"] [data-testid="control-button-shuffle"],
 [data-testid="now-playing-bar"] [data-testid="lyrics-button"],
 [data-testid="now-playing-bar"] [data-testid="control-button-queue"],
-[data-testid="now-playing-bar"] .volume-bar,
-[data-testid="now-playing-bar"] [data-testid="playback-position"],
-[data-testid="now-playing-bar"] [data-testid="playback-duration"],
-[data-testid="now-playing-bar"] [data-testid="playback-progressbar"] {
+[data-testid="now-playing-bar"] .volume-bar {
   display: none !important;
 }
 /* shuffle и «Добавить в плейлист» без стабильного data-testid — по aria-label */
@@ -263,40 +259,42 @@ body {
 [data-testid="now-playing-bar"] button[aria-label*="плейлист"] {
   display: none !important;
 }
-/* пустая строка прогресса/времени больше не занимает высоту */
-[data-testid="now-playing-bar"] div:has(> [data-testid="playback-position"]) { display: none !important; }
 /* правый блок (Текст ↗, Очередь, Устройства, громкость) скрываем целиком */
 [data-testid="now-playing-bar"] div:has(> div > [data-testid="lyrics-button"]) { display: none !important; }
 /* блок с обложкой/текстом растягиваем на всю ширину */
 [data-testid="now-playing-bar"] div:has(> div > .now-playing-widget-v2) { flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; }
 /* центр — только play/pause + next, прижаты вправо */
 [data-testid="now-playing-bar"] div:has(> .player-controls) { flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; }
-[data-testid="now-playing-bar"] .player-controls { width: auto !important; min-width: 0 !important; height: 40px !important; }
+[data-testid="now-playing-bar"] .player-controls { width: auto !important; min-width: 0 !important; height: auto !important; }
 [data-testid="now-playing-bar"] .general-controls { width: auto !important; min-width: 0 !important; height: 40px !important; gap: 6px !important; justify-content: flex-end !important; }
-/* прогресс — тонкая зелёная линия по верхнему краю бара (--sd-progress из JS) */
-[data-testid="now-playing-bar"]::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 6;
-  width: 100%;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.14);
-  pointer-events: none;
+/* v1.96: возвращён НАСТОЯЩИЙ прогрессбар Spotify (клик/перетаскивание = перемотка) */
+[data-testid="now-playing-bar"] [data-testid="playback-position"],
+[data-testid="now-playing-bar"] [data-testid="playback-duration"] { font-size: 11px !important; }
+
+/* v1.96: плавающая кнопка «Назад» — видна там, где нет нашей шапки (Поиск, Now Playing, Главная) */
+#sd-back-float {
+  position: fixed !important;
+  top: 8px;
+  left: 8px;
+  width: 44px;
+  height: 44px;
+  padding: 0 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 50%;
+  background: rgba(18, 18, 18, 0.86);
+  color: #ffffff;
+  font-size: 32px;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 2147483647 !important;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
-[data-testid="now-playing-bar"]::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 7;
-  width: calc(var(--sd-progress, 0) * 100%);
-  height: 3px;
-  background: #1ed760;
-  border-radius: 0 2px 2px 0;
-  pointer-events: none;
-}
+#sd-back-float:active { background: rgba(45, 45, 45, 0.95); transform: scale(0.92); }
+html.sd-has-float #sd-home-header { padding-left: 56px; }
 
 /* ---------------- v1.94: «Показать все» → зелёная пилюля «Все» ---------------- */
 main a.sd-seeall {
