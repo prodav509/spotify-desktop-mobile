@@ -1585,6 +1585,39 @@ class MainActivity : AppCompatActivity() {
                   pr.onChange({ target: inp, currentTarget: inp, persist: function () {}, preventDefault: function () {}, stopPropagation: function () {}, nativeEvent: { target: inp }, isTrusted: false });
                 } catch (e) {}
               }
+              var sdFigLikeBusy = false;
+              function sdFigLike(hb) {
+                if (sdFigLikeBusy) return;
+                sdFigLikeBusy = true;
+                var mb = document.querySelector('[data-sd-npvmore] button[data-testid="more-button"]');
+                if (!mb) { sdFigLikeBusy = false; return; }
+                mb.click();
+                var tries = 0;
+                var lkTimer = setInterval(function () {
+                  tries++;
+                  var items = document.querySelectorAll('[role="menuitem"]');
+                  var target = null;
+                  for (var li = 0; li < items.length; li++) {
+                    var ltx = (items[li].textContent || '').trim();
+                    if (ltx.indexOf('Любимые треки') >= 0 && /^(Добавить|Удалить)/.test(ltx)) { target = items[li]; break; }
+                  }
+                  if (target) {
+                    clearInterval(lkTimer);
+                    var wasRemove = /^Удалить/.test((target.textContent || '').trim());
+                    target.click();
+                    sdFigLikeBusy = false;
+                    window.__sdLiked = !wasRemove;
+                    if (hb) {
+                      hb.classList.toggle('sd-liked', !wasRemove);
+                      hb.textContent = wasRemove ? '♡' : '♥';
+                      hb.setAttribute('aria-label', wasRemove ? 'Добавить в любимые треки' : 'Удалить из любимых треков');
+                    }
+                  } else if (tries > 20) {
+                    clearInterval(lkTimer);
+                    sdFigLikeBusy = false;
+                  }
+                }, 100);
+              }
               function sdFigBuild(panel) {
                 if (!panel || panel.getAttribute('data-sd-built') === '1') return;
                 panel.setAttribute('data-sd-built', '1');
@@ -1686,9 +1719,29 @@ class MainActivity : AppCompatActivity() {
                       sdCover.classList.add('sd-fig-cover');
                       sdInfo.classList.add('sd-fig-info');
                       for (var sdi = 0; sdi < sdInfo.children.length; sdi++) {
-                        if (sdInfo.children[sdi].id === 'sd-fig-panel') continue;
+                      if (sdInfo.children[sdi].id === 'sd-fig-panel') continue;
                         if (sdi !== 1) sdInfo.children[sdi].classList.add('sd-fig-extra');
                         else sdInfo.children[sdi].classList.add('sd-fig-title');
+                      }
+                      // v2.01: сердечко — настоящая кнопка лайка (через контекстное меню Spotify)
+                      var sdTitleEl = sdInfo.children[1];
+                      var sdLikeTitle = (document.querySelector('[data-testid="context-item-link"]') || {}).textContent || '';
+                      if (sdLikeTitle !== window.__sdLikedTitle) {
+                        window.__sdLikedTitle = sdLikeTitle;
+                        window.__sdLiked = undefined;
+                      }
+                      if (sdTitleEl && !sdTitleEl.querySelector('.sd-fig-heart')) {
+                        var sdLikeBtn = document.createElement('button');
+                        sdLikeBtn.className = 'sd-fig-heart';
+                        sdLikeBtn.setAttribute('aria-label', 'Добавить в любимые треки');
+                        sdLikeBtn.textContent = '♡';
+                        if (window.__sdLiked === true) {
+                          sdLikeBtn.classList.add('sd-liked');
+                          sdLikeBtn.textContent = '♥';
+                          sdLikeBtn.setAttribute('aria-label', 'Удалить из любимых треков');
+                        }
+                        sdLikeBtn.addEventListener('click', function (ev) { ev.stopPropagation(); sdFigLike(sdLikeBtn); });
+                        sdTitleEl.appendChild(sdLikeBtn);
                       }
                       // v1.98: Figma-панель — прогресс, таймкоды, shuffle/prev/play/next/repeat
                       var sdFigPanelEl = sdInfo.querySelector('#sd-fig-panel');

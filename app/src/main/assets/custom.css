@@ -620,18 +620,30 @@ html.sd-npv-open.sd-fig-lyrics-on .sd-fig-credits { display: none !important; }
   border-radius: 9px !important;
 }
 html.sd-npv-open .sd-fig-title { position: relative !important; }
-html.sd-npv-open .sd-fig-title button { display: none !important; }
-html.sd-npv-open .sd-fig-title::after {
-  content: '♡';
+html.sd-npv-open .sd-fig-title button:not(.sd-fig-heart) { display: none !important; }
+html.sd-npv-open .sd-fig-heart {
   position: absolute;
-  right: 16px;
+  right: 8px;
   top: 50%;
   transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ffffff;
   font-size: 28px;
   line-height: 1;
-  color: #ffffff;
-  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+  -webkit-tap-highlight-color: transparent;
 }
+html.sd-npv-open .sd-fig-heart:active { transform: translateY(-50%) scale(0.88); }
+html.sd-npv-open .sd-fig-heart.sd-liked { color: #1ed760; }
 html.sd-npv-open #sd-back-float {
   background: transparent !important;
   border-color: transparent !important;
