@@ -820,7 +820,7 @@ class MainActivity : AppCompatActivity() {
                             if (!isFinishing && !isDestroyed) recreate()
                         }, 1500L)
                     }
-                    // Подбираем масштаб так, чтобы десктопный layout шириной 1280 CSS-px
+                    // Подбираем масштаб так, чтобы десктопный layout шириной 800 CSS-px
                     // целиком помещался по ширине экрана телефона (не нужно скроллить вбок).
                     val dm = resources.displayMetrics
                     val scale = (dm.widthPixels / dm.density) / DESKTOP_WIDTH.toFloat()
@@ -1355,48 +1355,24 @@ class MainActivity : AppCompatActivity() {
                   history.replaceState = function () { var r = sdOrigReplace.apply(history, arguments); sdOnHistChange(); return r; };
                   window.addEventListener('popstate', sdOnHistChange);
                 } catch (e) {}
-                // html { zoom: 1.1 } + visualViewport: fixed-элемент надо ставить по видимой высоте
-                // (100vh/100dvh тут = layout viewport 2341, а видно 1588); поднимаем на 30px
-                // над системной gesture-полосой.
+                // The WebView keeps a desktop layout even on phones. Track the visible
+                // height independently of Spotify's asynchronously mounted footer.
                 function place() {
-                  var z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
-                  var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-                  var top = (vh - 94 * z) / z;
-                  // Привязываем навигацию к низу бара: при pinch-zoom visualViewport.height
-                  // может вырасти (1772 вместо 1588), и nav уезжал вниз, оставляя дыру.
-                  var bar = document.querySelector('[data-testid="now-playing-bar"]');
-                  if (bar) {
-                    var bb = bar.getBoundingClientRect().bottom;
-                    if (bb > 0) {
-                      var byBar = (bb + 7) / z;
-                      top = byBar; // всегда вплотную под баром (не зависим от масштаба/vh)
-                    }
-                  }
-                  // В полноэкранном Now Playing/панелях бар не у самого низа — nav ставим
-                  // вплотную к низу экрана, чтобы под ним не просвечивал контент.
-                  if (document.documentElement.classList.contains('sd-npv-open')) {
-                    // в npv бар не у низа: растягиваем nav от низа бара до низа экрана,
-                    // чтобы между ними не просвечивал контент
-                    top = (vh - 110) / z;
-                    nav.style.setProperty('height', (110 / z) + 'px', 'important');
-                  } else {
-                    nav.style.removeProperty('height');
-                  }
-                  nav.style.setProperty('top', top + 'px', 'important');
-                  nav.style.setProperty('bottom', 'auto', 'important');
+                  var vp = window.visualViewport;
+                  var height = vp ? vp.height : window.innerHeight;
+                  if (height > 0) document.documentElement.style.setProperty('--sd-view', height + 'px');
                 }
                 place();
-                setTimeout(place, 500);
                 window.addEventListener('resize', place);
                 if (window.visualViewport) window.visualViewport.addEventListener('resize', place);
-                window.__sdPlaceNav = place;
+                nav.setAttribute('role', 'navigation');
+                nav.setAttribute('aria-label', 'Основные разделы');
               }
               build();
               if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
               setTimeout(build, 1500);
               setTimeout(build, 5000);
                 var sdLastPath = null;
-                var sdChipsDone = false;
                 function markActive() {
                   if (document.visibilityState === 'hidden') return;
                   var navEl = document.getElementById('sd-bottom-nav');
@@ -1418,7 +1394,6 @@ class MainActivity : AppCompatActivity() {
                   } catch (e) {}
                   if (p !== sdLastPath) {
                     sdLastPath = p;
-                    sdChipsDone = false;
                     document.documentElement.classList.remove('sd-hdr-hide');
                     if (window.__sdHdrScroll) { window.__sdHdrScroll.last = 0; window.__sdHdrScroll.hidden = false; }
                   }
@@ -1512,18 +1487,6 @@ class MainActivity : AppCompatActivity() {
                   } else {
                     if (sdBackFloat) sdBackFloat.style.setProperty('display', 'none', 'important');
                     document.documentElement.classList.remove('sd-has-float');
-                  }
-                  // --- чипы фильтров: чуть уменьшить ТОЛЬКО их строку, чтобы влезли все 4 ---
-                  // textContent (без layout); после успеха больше не сканируем до смены пути.
-                  if (!sdChipsDone) {
-                    var scs = document.querySelectorAll('[data-testid="carousel-scroller"]');
-                    for (var q = 0; q < scs.length; q++) {
-                      if ((scs[q].textContent || '').indexOf('Аудиокниги') >= 0) {
-                        if (scs[q].style.zoom !== '0.88') scs[q].style.setProperty('zoom', '0.88', 'important');
-                        sdChipsDone = true;
-                        break;
-                      }
-                    }
                   }
                 }
                 setInterval(markActive, 1200);
@@ -1947,11 +1910,6 @@ class MainActivity : AppCompatActivity() {
                   if (sdBf) sdBf.textContent = '‹';
                   var pans = document.querySelectorAll('.sd-panel-anc');
                   for (var pi = 0; pi < pans.length; pi++) pans[pi].classList.remove('sd-panel-anc');
-                }
-                if (open !== wasOpen && window.__sdPlaceNav) {
-                  window.__sdPlaceNav();
-                  setTimeout(window.__sdPlaceNav, 300);
-                  setTimeout(window.__sdPlaceNav, 800);
                 }
                 wasOpen = open;
               }
