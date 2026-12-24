@@ -54,13 +54,50 @@ async function test(browser) {
   await page.waitForSelector('#sd-palette', { state: 'detached' });
   assert.equal(await theme(), 'iris');
 
+  await page.setViewportSize({ width: 800, height: 1450 });
+  await open();
+  const custom = page.locator('.sd-custom');
+  const code = page.locator('.sd-code input');
+  const save = page.getByText('Сохранить');
+  await custom.click();
+  await code.fill('#zzzzzz');
+  assert.equal(await save.isDisabled(), true);
+  await code.fill('FF8761');
+  await page.getByText('Шапка', { exact: true }).click();
+  await code.fill('#582844');
+  await page.getByText('Карточки', { exact: true }).click();
+  await code.fill('#3A1D29');
+  await page.getByText('Акцент', { exact: true }).click();
+  await page.locator('.sd-sliders input').first().press('ArrowLeft');
+  assert.equal(await code.inputValue(), '#FE8761');
+  if (process.env.SD_CUSTOM) await page.locator('#sd-palette').screenshot({ path: process.env.SD_CUSTOM });
+  await save.click();
+  await page.reload();
+  assert.equal(await theme(), 'custom');
+  await open();
+  assert.equal(await code.inputValue(), '#FE8761');
+  await code.fill('#000000');
+  await page.getByText('Отмена').click();
+  await page.waitForSelector('#sd-palette', { state: 'detached' });
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--sd-accent')), '#fe8761');
+  await open();
+  await custom.click();
+  await choices.first().click();
+  await save.click();
+  await page.waitForSelector('#sd-palette', { state: 'detached' });
+  await open();
+  await custom.click();
+  assert.equal(await code.inputValue(), '#FE8761');
+  await page.getByText('Отмена').click();
+  requests.length = 0;
+
   await page.evaluate(() => {
     sessionStorage.clear();
     localStorage.setItem('sdLastLocV1', JSON.stringify({ u: '/playlist/abc', t: Date.now(), y: 0 }));
   });
   await page.goto(base + '/');
   await page.waitForURL('**/playlist/abc');
-  assert.deepEqual(requests, ['/', '/', '/']);
+  assert.deepEqual(requests, ['/']);
   await page.goto(base + '/search');
   await page.waitForTimeout(1700); // Former restore timer was 1400 ms.
   assert.equal(new URL(page.url()).pathname, '/search');

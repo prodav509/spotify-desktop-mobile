@@ -1696,23 +1696,27 @@ class MainActivity : AppCompatActivity() {
                 var song = bar.querySelector('[data-testid="now-playing-widget"], .now-playing-widget-v2, [data-testid="context-item-info"]');
                 var art = bar.querySelector('[data-testid="cover-art-image"]');
                 var title = bar.querySelector('[data-testid="context-item-link"], [data-testid="context-item-info-title"], [data-testid="nowplaying-track-link"]');
+                if (!title) title = bar.querySelector('a[href*="/track/"], a[href*="/episode/"]');
+                if (!art) art = bar.querySelector('img');
+                if (!song) song = (title || art || {}).parentElement;
                 while (song && song !== bar && ((art && !song.contains(art)) || (title && !song.contains(title)))) {
                   song = song.parentElement;
                 }
                 var parts = [
                   song && song !== bar && !song.querySelector('[data-testid="control-button-playpause"]') ? song : null,
-                  bar.querySelector('[data-testid="control-button-skip-back"]'),
-                  bar.querySelector('[data-testid="control-button-playpause"]'),
-                  bar.querySelector('[data-testid="control-button-skip-forward"]'),
-                  bar.querySelector('[data-testid="playback-progressbar"]')
+                  bar.querySelector('[data-testid="control-button-skip-back"], button[aria-label="Назад"], button[aria-label="Previous"]'),
+                  bar.querySelector('[data-testid="control-button-playpause"], button[aria-label="Пауза"], button[aria-label="Слушать"], button[aria-label="Play"], button[aria-label="Pause"]'),
+                  bar.querySelector('[data-testid="control-button-skip-forward"], button[aria-label="Далее"], button[aria-label="Next"]'),
+                  bar.querySelector('[data-testid="playback-progressbar"], .playback-bar input[type="range"]')
                 ];
                 if (parts.every(function (node, i) { return node === miniNodes[i]; })) return;
                 bar.classList.remove('sd-mini');
                 bar.querySelectorAll('[data-sd-part]').forEach(function (el) { el.removeAttribute('data-sd-part'); });
                 miniNodes = parts;
-                if (parts.some(function (el) { return !el; })) return;
+                if (!parts[0] || !parts[2] || parts[0].contains(parts[2])) return;
                 var names = ['song', 'prev', 'play', 'next', 'seek'];
                 parts.forEach(function (el, i) {
+                  if (!el) return;
                   el.setAttribute('data-sd-part', names[i]);
                   for (var p = el.parentElement; p && p !== bar; p = p.parentElement) {
                     p.setAttribute('data-sd-part', 'wrap');
@@ -2094,6 +2098,7 @@ class MainActivity : AppCompatActivity() {
                 var sdBarEl = document.querySelector('[data-testid="now-playing-bar"]');
                 if (sdBarEl) {
                   var sdFrac = (durationMs > 0) ? (positionMs / durationMs) : 0;
+                  sdBarEl.classList.toggle('sd-playing', !!playing);
                   sdBarEl.style.setProperty('--sd-progress', Math.max(0, Math.min(1, sdFrac)).toFixed(3));
                 }
               } catch (e) {}
