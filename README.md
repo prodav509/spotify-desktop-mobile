@@ -5,13 +5,13 @@
 **Неофициальная оболочка-«мод» для open.spotify.com: веб-плеер живёт в Android WebView, но выглядит и работает как настоящее мобильное приложение.**
 Без рекламного мусора в интерфейсе, с настоящим Now Playing, очередью и устройствами — и с переходами, которые занимают **40–136 мс вместо секунд**.
 
-![Version](https://img.shields.io/badge/version-2.16%20(vc%20117)-1ed760?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-2.17%20(vc%20118)-1ed760?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-WebView-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Author](https://img.shields.io/badge/author-Koshmarjk-ff69b4?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-KANC%20v1.0-111111?style=for-the-badge)
 
-> 🆕 **v2.16 (vc 117):** новый крупный **Now Playing** в стиле Figma с синхронным ♥ и полноэкранным Lyrics, **6 палитр + свои цвета HEX/RGB**, большой мини‑плеер, увеличенные списки и запуск без авто‑перезагрузок.
+> 🆕 **v2.17 (vc 118):** новый крупный **Now Playing** в стиле Figma с синхронным ♥ и полноэкранным Lyrics, **6 палитр + свои цвета HEX/RGB**, большой мини‑плеер, увеличенные списки и запуск без авто‑перезагрузок.
 
 > 💚 **Автор: [Koshmarjk](https://github.com/Koshmarjk)** · [Issues](https://github.com/Koshmarjk/spotify-desktop-mobile/issues) · [Releases](https://github.com/Koshmarjk/spotify-desktop-mobile/releases)
 
@@ -119,18 +119,18 @@
 
 ## 📦 Установка
 
-1. Скачай APK из **[Releases →](https://github.com/Koshmarjk/spotify-desktop-mobile/releases/latest)** (файл `spotify-desktop-mobile-v2.16.apk`).
+1. Скачай APK из **[Releases →](https://github.com/Koshmarjk/spotify-desktop-mobile/releases/latest)** (файл `spotify-desktop-mobile-v2.17.apk`).
 2. На телефоне разреши установку из неизвестных источников и установи APK.
 3. Или через ADB:
 
 ```bash
-adb install -r spotify-desktop-mobile-v2.16.apk
+adb install -r spotify-desktop-mobile-v2.17.apk
 ```
 
 - **Android 8.0+** (minSdk 26), package: `com.spotify.desktop.mobile`
 - Размер APK ~5.8 МБ, debug-подпись (ставится вручную).
 - Нужен обычный аккаунт Spotify (Free). В некоторых регионах может понадобиться VPN (как и для веб-плеера).
-- В `app/build.gradle` версия `2.16` (`versionCode 117`).
+- В `app/build.gradle` версия `2.17` (`versionCode 118`).
 
 ---
 

@@ -1507,6 +1507,18 @@ html[data-sd-gradient="1"] .Root > div > div,
 html[data-sd-gradient="1"] main { background: transparent !important; }
 /* Карточки песен (Now Playing, полноэкранный текст) не перекрашиваем:
    у них остаётся своя палитра — gradient из обложки трека. */
+/* v2.17: убираем оставшиеся прямоугольные подложки Spotify в режиме градиента:
+   фон-паттерн и ряд чипов на Главной, шапку/hero плейлиста-альбома-артиста, футер. */
+html[data-sd-gradient="1"].sd-home main > div:has(> section[data-testid="home-page"]) > div:first-child,
+html[data-sd-gradient="1"].sd-home main > div:has(> section[data-testid="home-page"]) > div:has([data-encore-id="chip"]) > div {
+  background: transparent !important;
+}
+html[data-sd-gradient="1"] main :is(section[data-testid="playlist-page"], section[data-testid="album-page"], section[data-testid="artist-page"]) > [data-testid="entity-header"],
+html[data-sd-gradient="1"] main :is(section[data-testid="playlist-page"], section[data-testid="album-page"], section[data-testid="artist-page"]) > [data-testid="entity-header"] > div,
+html[data-sd-gradient="1"] main :is(section[data-testid="playlist-page"], section[data-testid="album-page"], section[data-testid="artist-page"]) > div,
+html[data-sd-gradient="1"] .main-view-container__mh-footer-container {
+  background: transparent !important;
+}
 
 /* Редактор градиента в «Свои цвета» */
 #sd-palette .sd-grad { margin-top: 22px; padding-top: 18px; border-top: 1px solid #ffffff26; }

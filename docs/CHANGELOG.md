@@ -9,6 +9,12 @@
 - Проверено: прямой `.click()` по этой кнопке сворачивает экран (npv=false, реклама исчезла). Фикс: убрана проверка offsetParent в обработчике.
 - Тест на v2.14: npv открывается; клик по #sd-back-float → npv=false.
 - versionName 2.14, versionCode 115.
+## 2.17 — в режиме градиента убраны «странные квадраты» (подложки Spotify)
+
+- Симптом: при включённом градиенте оставались прямоугольные подложки: на Главной — блок фон-паттерна (h1Aj… 768×256) и ряд чипов (yWcUX… rgb(18,18,18)); на плейлисте — entity-header (N6W…/fiSCu…) и hero (T2XR…) с градиентом+SVG; футер rgb(18,18,18).
+- Фикс CSS (только html[data-sd-gradient="1"]): main > div:has(> section[data-testid="home-page"]) > div:first-child + чипы → transparent; main :is(section[playlist-page], section[album-page], section[artist-page]) > [data-testid="entity-header"], его div-дети и прямые div секции; .main-view-container__mh-footer-container → transparent.
+- Проверено временным style через CDP и затем в v2.17: aBg rgba(0,0,0,0), bgi none, cBg transparent; скрины Главной и плейлиста — сплошной градиент, обложки/карточки на месте. Now Playing/lyrics не трогали (своя палитра обложки).
+- versionName 2.17, versionCode 118.
 ## 2.16 — градиент всего сайта через «Цветовая палитра → Свои цвета»
 
 - mobile.js: gradient state (localStorage sdGradientV1 {on,angle,c1,c2,c3}); applyGradient() → html[data-sd-gradient="1"] + --sd-site-gradient (linear-gradient). В редакторе: тумблер «Градиент фона сайта», 4 пресета (Закат/Аврора/Неон/Лес), слоты «Фон 1/2/3» (редактируются теми же HEX/RGB контролами, что Акцент/Шапка/Карточки), угол 0–360°, превью. Сохранение/отмена корректно откатывают gradient.
