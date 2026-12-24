@@ -1,0 +1,1717 @@
+/*
+ * Spotify Desktop Mobile — unofficial Android shell for open.spotify.com
+ * Copyright (c) 2026 Koshmarjk. All rights reserved.
+ * Author: Koshmarjk — https://github.com/Koshmarjk
+ * Original: https://github.com/Koshmarjk/spotify-desktop-mobile
+ * Licensed under KANC v1.0 (see LICENSE / NOTICE). Removing this notice is prohibited.
+ */
+
+package com.spotify.desktop.mobile
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.webkit.CustomHeader
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        const val TAG = "SpotifyDesktop"
+        // v1.52: откат к 800 — при 440 innerWidth оставался 893 (min-width контента),
+        // и страница выглядела огромной и обрезанной; 800/1.1 даёт стабильные 880.
+        const val DESKTOP_WIDTH = 800
+
+        /**
+         * Точная копия UA, который Chrome на этом телефоне отдаёт в режиме
+         * «Версия для ПК» (снято с самого Chrome: X11; Linux x86_64, Chrome/159).
+         * Раньше был Windows Chrome/120 — другая identity.
+         */
+        const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+
+        const val DESKTOP_CHROME_MAJOR = "159"
+        const val DESKTOP_CHROME_FULL = "159.0.8154.112"
+
+        /** Именно web player; login-хосты (accounts/challenge) сюда не входят намеренно. */
+        val DESKTOP_ORIGINS = setOf(
+            "https://open.spotify.com",
+            "https://www.spotify.com",
+            "https://spotify.com"
+        )
+
+        /** Сколько ждём сообщение JS-моста, прежде чем считать страницу зависшей. */
+        const val BRIDGE_STALE_MS = 12_000L
+
+        /** Не перезагружаем страницу чаще, чем раз в этот интервал. */
+        const val RECOVERY_COOLDOWN_MS = 45_000L
+    }
+
+    private lateinit var webView: WebView
+    private lateinit var rootLayout: FrameLayout
+    private lateinit var regionOverlay: LinearLayout
+
+    private lateinit var bridgeStatusView: TextView
+    private lateinit var nowPlayingTitle: TextView
+    private lateinit var nowPlayingArtist: TextView
+    private lateinit var nowPlayingTime: TextView
+    private lateinit var nowPlayingProgress: ProgressBar
+    private lateinit var nowPlayingPlayPause: ImageButton
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    /** elapsedRealtime последнего сообщения моста (0 — ещё не было). */
+    private var lastBridgeMessageAt: Long = 0L
+    private var lastRecoveryAt: Long = 0L
+
+    /** Защита от дублированного page-target после входа в аккаунт. */
+    private var sawLoginHost: Boolean = false
+    private var recreatedAfterLogin: Boolean = false
+
+    private var defaultUserAgent: String = ""
+    private var defaultUserAgentMetadata: UserAgentMetadata? = null
+    private var desktopUserAgentMetadata: UserAgentMetadata? = null
+
+    /** null — ещё не применяли; иначе какая identity сейчас выставлена в WebSettings. */
+    private var desktopIdentity: Boolean? = null
+
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _: Boolean ->
+        // Handle notification permission result if needed
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Команды из уведомления/MediaSession → JS внутри WebView
+        PlaybackLink.onCommand = { command ->
+            runOnUiThread { runPlayerCommand(command) }
+        }
+
+        // Разрешение на уведомления для Android 13+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        // Запускаем фоновый сервис для воспроизведения
+        val serviceIntent = Intent(this, BackgroundAudioService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+
+        // Разрешаем отладку WebView (для диагностики через chrome://inspect / adb)
+        WebView.setWebContentsDebuggingEnabled(true)
+
+        defaultUserAgent = WebSettings.getDefaultUserAgent(this)
+
+        rootLayout = FrameLayout(this)
+
+        // Создаём WebView
+        webView = WebView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+
+        // Верхний бар (навигация/обновление/фон) + WebView + нативная панель «Сейчас играет».
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        column.addView(createTopBar())
+        column.addView(webView)
+        rootLayout.addView(column)
+
+        regionOverlay = createRegionOverlay()
+        rootLayout.addView(regionOverlay)
+
+        setContentView(rootLayout)
+
+        setupWebView()
+        webView.loadUrl("https://open.spotify.com")
+    }
+
+    /**
+     * Оверлей, который показывается, если Spotify перенаправил на why-not-available
+     * (региональная блокировка по IP, например для России). Подсказывает включить VPN.
+     */
+    private fun createRegionOverlay(): LinearLayout {
+        val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, resources.displayMetrics).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#121212"))
+            setPadding(pad, pad, pad, pad)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val title = TextView(this).apply {
+            text = "Spotify недоступен в вашем регионе"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, pad / 2)
+        }
+
+        val body = TextView(this).apply {
+            text = "Spotify блокирует подключения с IP вашей страны и перенаправляет на страницу «why-not-available».\n\n" +
+                "1. Включите VPN на телефоне (любой, где выбран сервер другой страны).\n" +
+                "2. Вернитесь в приложение и нажмите «Повторить».\n" +
+                "3. Войдите по email и паролю Spotify (кнопка Google во встроенном браузере не работает)."
+            setTextColor(Color.parseColor("#B3B3B3"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.15f)
+            setPadding(0, 0, 0, pad)
+        }
+
+        val retryButton = Button(this).apply {
+            text = "Повторить"
+            setTextColor(Color.parseColor("#121212"))
+            setBackgroundColor(Color.parseColor("#1DB954"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setOnClickListener {
+                regionOverlay.visibility = View.GONE
+                webView.clearCache(true)
+                webView.loadUrl("https://open.spotify.com")
+            }
+        }
+
+        container.addView(title)
+        container.addView(body)
+        container.addView(retryButton)
+        return container
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    /**
+     * Узкий верхний бар: назад, ручное обновление страницы и переход к настройкам
+     * фоновой работы (отключение оптимизации батареи). Справа — индикатор heartbeat
+     * JS-моста (зелёная точка, когда состояние плеера приходит свежим).
+     */
+    private fun createTopBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0B0B"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(38)
+            )
+            setPadding(dp(4), 0, dp(6), 0)
+        }
+
+        fun textButton(text: String, click: () -> Unit): TextView {
+            return TextView(this).apply {
+                this.text = text
+                setTextColor(Color.parseColor("#CFCFCF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), 0, dp(8), 0)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { click() }
+            }
+        }
+
+        bar.addView(textButton("‹ Назад") {
+            if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+        })
+        bar.addView(textButton("⟳ Обновить") { manualReload() })
+        bar.addView(textButton("Фон") { requestIgnoreBatteryOptimization() })
+
+        bar.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
+
+        bridgeStatusView = TextView(this).apply {
+            text = "○"
+            setTextColor(Color.parseColor("#777777"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        bar.addView(bridgeStatusView)
+        return bar
+    }
+
+    /**
+     * Нативная панель «Сейчас играет» под WebView: название, исполнитель, время,
+     * прогресс и кнопки ⏮ ▶/⏸ ⏭. Состояние берётся из PlaybackLink (его обновляет
+     * JS-монитор страницы). Команды идут тем же путём, что из уведомления.
+     */
+    private fun createNowPlayingBar(): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#181818"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(5), dp(4), dp(5))
+        }
+
+        val textColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        nowPlayingTitle = TextView(this).apply {
+            text = "Spotify Desktop"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        nowPlayingArtist = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#B3B3B3"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        textColumn.addView(nowPlayingTitle)
+        textColumn.addView(nowPlayingArtist)
+
+        nowPlayingTime = TextView(this).apply {
+            text = "0:00 / 0:00"
+            setTextColor(Color.parseColor("#B3B3B3"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(6), 0, dp(4), 0)
+        }
+
+        fun mediaButton(iconRes: Int, description: String, command: String): ImageButton {
+            return ImageButton(this).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(Color.parseColor("#CFCFCF"))
+                contentDescription = description
+                background = null
+                setPadding(dp(7), dp(7), dp(7), dp(7))
+                scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                setOnClickListener { PlaybackLink.sendCommand(command) }
+            }
+        }
+
+        val prevButton = mediaButton(android.R.drawable.ic_media_previous, "Предыдущий трек", "prev")
+        nowPlayingPlayPause = mediaButton(android.R.drawable.ic_media_play, "Воспроизвести", "toggle")
+        nowPlayingPlayPause.imageTintList = ColorStateList.valueOf(Color.parseColor("#1DB954"))
+        val nextButton = mediaButton(android.R.drawable.ic_media_next, "Следующий трек", "next")
+
+        row.addView(textColumn)
+        row.addView(nowPlayingTime)
+        row.addView(prevButton)
+        row.addView(nowPlayingPlayPause)
+        row.addView(nextButton)
+
+        nowPlayingProgress = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)
+            )
+            max = 1000
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#1DB954"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3A3A"))
+        }
+
+        container.addView(row)
+        container.addView(nowPlayingProgress)
+        return container
+    }
+
+    private fun formatTime(ms: Long): String {
+        val total = (ms / 1000L).coerceAtLeast(0L)
+        return String.format(java.util.Locale.US, "%d:%02d", total / 60, total % 60)
+    }
+
+    private fun updateNowPlayingUi() {
+        if (::nowPlayingTitle.isInitialized) {
+            val s = PlaybackLink.state
+            nowPlayingTitle.text = if (s.title.isNotBlank()) s.title else "Spotify Desktop"
+            nowPlayingArtist.text = when {
+                s.artist.isNotBlank() -> s.artist
+                s.hasTrack -> ""
+                else -> "Нажми Play в плеере"
+            }
+            nowPlayingTime.text = formatTime(s.positionMs) + " / " + formatTime(s.durationMs)
+            nowPlayingProgress.max = s.durationMs.coerceAtLeast(1L).toInt()
+            nowPlayingProgress.progress = s.positionMs.coerceIn(0L, s.durationMs.coerceAtLeast(1L)).toInt()
+            nowPlayingPlayPause.setImageResource(
+                if (s.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            )
+            nowPlayingPlayPause.contentDescription = if (s.playing) "Пауза" else "Воспроизвести"
+        }
+
+        val fresh = lastBridgeMessageAt > 0 &&
+            SystemClock.elapsedRealtime() - lastBridgeMessageAt <= 8000L
+        bridgeStatusView.text = if (fresh) "●" else "○"
+        bridgeStatusView.setTextColor(Color.parseColor(if (fresh) "#1DB954" else "#777777"))
+    }
+
+    /**
+     * Watchdog: если страница на open.spotify.com давно не присылает ни одного
+     * сообщения JS-моста (замерли кнопки/состояние), аккуратно перезагружаем её.
+     * Не трогаем login-хосты и не перезагружаем чаще, чем раз в RECOVERY_COOLDOWN_MS.
+     */
+    private fun checkBridgeHealth() {
+        if (lastBridgeMessageAt == 0L || !::webView.isInitialized) return
+        val host = webView.url?.let { Uri.parse(it).host } ?: return
+        if (host != "open.spotify.com") return
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBridgeMessageAt > BRIDGE_STALE_MS &&
+            now - lastRecoveryAt > RECOVERY_COOLDOWN_MS
+        ) {
+            lastRecoveryAt = now
+            lastBridgeMessageAt = now // grace-период, чтобы не зациклиться
+            Log.w(TAG, "JS bridge stale > ${BRIDGE_STALE_MS}ms — reload web player")
+            Toast.makeText(this, "Плеер не отвечает — перезагружаю страницу", Toast.LENGTH_SHORT).show()
+            webView.reload()
+        }
+    }
+
+    /** Ручное обновление из верхнего бара (сбрасывает и watchdog-таймеры). */
+    private fun manualReload() {
+        if (!::webView.isInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        lastBridgeMessageAt = now
+        lastRecoveryAt = now
+        Toast.makeText(this, "Перезагружаю страницу…", Toast.LENGTH_SHORT).show()
+        webView.reload()
+    }
+
+    /**
+     * Точечные CSS-правки интерфейса из assets/custom.css. Применяются только
+     * на open.spotify.com после каждой загрузки/перезагрузки страницы; React-
+     * перерисовки не сбрасывают <style>. Редактируется как обычный CSS-файл.
+     */
+    private fun injectCustomCss() {
+        if (!::webView.isInitialized) return
+        val css = try {
+            assets.open("custom.css").bufferedReader().use { it.readText() }
+        } catch (t: Throwable) {
+            Log.w(TAG, "custom.css не найден", t)
+            return
+        }
+        if (css.isBlank()) return
+        val js = "(function(){var s=document.getElementById('spotify-desktop-custom-css');" +
+            "if(!s){s=document.createElement('style');s.id='spotify-desktop-custom-css';" +
+            "(document.head||document.documentElement).appendChild(s);}" +
+            "s.textContent=" + JSONObject.quote(css) + ";})()"
+        webView.evaluateJavascript(js, null)
+    }
+
+    /**
+     * Samsung/Android может останавливать фон, если приложение в оптимизации батареи.
+     * Кнопка «Фон» открывает системный запрос на исключение из оптимизации.
+     */
+    private fun requestIgnoreBatteryOptimization() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            Toast.makeText(this, "Фоновая работа уже разрешена", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Не удалось открыть запрос оптимизации батареи", t)
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (t2: Throwable) {
+                Toast.makeText(this, "Откройте настройки батареи вручную", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val uiTicker = object : Runnable {
+        override fun run() {
+            updateNowPlayingUi()
+            checkBridgeHealth()
+            uiHandler.postDelayed(this, 500L)
+        }
+    }
+
+    /**
+     * Полный desktop-набор User-Agent Client Hints (UA-CH). Одной строки UA мало:
+     * navigator.userAgentData / Sec-CH-UA-* иначе продолжают говорить Android/mobile.
+     */
+    private fun buildDesktopUserAgentMetadata(): UserAgentMetadata {
+        val brands = listOf(
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Google Chrome").setMajorVersion(DESKTOP_CHROME_MAJOR).setFullVersion(DESKTOP_CHROME_FULL).build(),
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Not/A)Brand").setMajorVersion("8").setFullVersion("8.0.0.0").build(),
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Chromium").setMajorVersion(DESKTOP_CHROME_MAJOR).setFullVersion(DESKTOP_CHROME_FULL).build()
+        )
+        return UserAgentMetadata.Builder()
+            .setBrandVersionList(brands)
+            .setFullVersion(DESKTOP_CHROME_FULL)
+            .setPlatform("Linux")
+            .setPlatformVersion("")
+            .setArchitecture("x86")
+            .setModel("")
+            .setMobile(false)
+            .setBitness(64)
+            .setWow64(false)
+            .build()
+    }
+
+    /**
+     * Переключает identity WebView (UA-строка + UA-CH) между desktop-режимом и
+     * нативным Android WebView. Для login-хостов нужен нативный UA (антибот),
+     * для web player — десктопный. Ничего не делает, если identity уже такая.
+     */
+    private fun applyIdentity(desktop: Boolean) {
+        if (desktopIdentity == desktop) return
+        desktopIdentity = desktop
+
+        val settings = webView.settings
+        settings.userAgentString = if (desktop) DESKTOP_USER_AGENT else defaultUserAgent
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            val metadata = if (desktop) desktopUserAgentMetadata else defaultUserAgentMetadata
+            if (metadata != null) {
+                try {
+                    WebSettingsCompat.setUserAgentMetadata(settings, metadata)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Не удалось выставить User-Agent Metadata", t)
+                }
+            }
+        }
+    }
+
+    private fun isDesktopHost(host: String?): Boolean {
+        if (host == null) return false
+        // Десктопный UA только для самого Web Player (и главной Spotify).
+        // Для accounts.spotify.com (вход) и challenge.spotify.com (проверка reCAPTCHA)
+        // используем родной UA WebView, чтобы антибот не отклонял вход.
+        return host == "open.spotify.com" || host == "www.spotify.com" || host == "spotify.com"
+    }
+
+    /**
+     * JS-шимы, запускаемые ДО скриптов страницы (только на desktop-origins):
+     * - navigator.platform / maxTouchPoints / userAgentData, чтобы JS видел Windows Chrome;
+     * - монитор состояния плеера, шлющий его в native через window.SpotifyDesktop.postMessage.
+     */
+    /** v1.88: ранний <style> с custom.css в document-start — без FOUC и лишнего reflow. */
+    private fun earlyCssScript(): String {
+        return try {
+            val css = assets.open("custom.css").bufferedReader().use { it.readText() }
+            if (css.isBlank()) return ""
+            "(function(){function a(){try{var r=document.head||document.documentElement;if(!r)return false;var s=document.getElementById('spotify-desktop-custom-css');if(!s){s=document.createElement('style');s.id='spotify-desktop-custom-css';s.textContent=" + JSONObject.quote(css) + ";r.appendChild(s);}return true;}catch(e){return false;}}if(!a())document.addEventListener('DOMContentLoaded',a);})();"
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+    private fun installDesktopScripts() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            Log.w(TAG, "DOCUMENT_START_SCRIPT не поддерживается WebView")
+            return
+        }
+        try {
+            WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                earlyCssScript() + "\n" + desktopDocumentStartScript + "\n" + playbackMonitorScript,
+                DESKTOP_ORIGINS
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Не удалось установить document-start скрипты", t)
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                WebViewCompat.addWebMessageListener(
+                    webView,
+                    "SpotifyDesktop",
+                    DESKTOP_ORIGINS,
+                    object : WebViewCompat.WebMessageListener {
+                        override fun onPostMessage(
+                            view: WebView,
+                            message: WebMessageCompat,
+                            sourceOrigin: Uri,
+                            isMainFrame: Boolean,
+                            replyProxy: JavaScriptReplyProxy
+                        ) {
+                            handlePlaybackMessage(message.data)
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Не удалось установить WebMessageListener", t)
+            }
+        } else {
+            Log.w(TAG, "WEB_MESSAGE_LISTENER не поддерживается WebView")
+        }
+    }
+
+    private fun handlePlaybackMessage(data: String?) {
+        if (data.isNullOrEmpty()) return
+        lastBridgeMessageAt = SystemClock.elapsedRealtime()
+        try {
+            val json = JSONObject(data)
+            if (json.optString("t") != "state") return
+            PlaybackLink.updateState(
+                PlaybackSnapshot(
+                    playing = json.optBoolean("playing", false),
+                    title = json.optString("title", ""),
+                    artist = json.optString("artist", ""),
+                    positionMs = json.optLong("positionMs", 0L),
+                    durationMs = json.optLong("durationMs", 0L),
+                    hasTrack = json.optBoolean("hasTrack", false)
+                )
+            )
+            // Команда из сценария Samsung (MediaButtonReceiver), отложенная до готовности WebView.
+            val pending = PlaybackLink.pendingCommand
+            // Пока страница грузится, title пуст — команду НЕ расходуем (иначе клик в пустоту).
+            if (pending != null && PlaybackLink.state.title.isNotBlank()) {
+                PlaybackLink.pendingCommand = null
+                Log.d(TAG, "pending media command=$pending state.playing=${PlaybackLink.state.playing} title=${PlaybackLink.state.title}")
+                uiHandler.postDelayed({
+                    Log.d(TAG, "run pending media command=$pending state.playing=${PlaybackLink.state.playing}")
+                    runPlayerCommand(pending)
+                }, 900L)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Некорректное сообщение моста", t)
+        }
+    }
+
+    /** Команды из MediaSession/уведомления: кликаем кнопки web player или меняем currentTime. */
+    private fun runPlayerCommand(command: String) {
+        if (!::webView.isInitialized) return
+        Log.d(TAG, "runPlayerCommand: $command state.playing=${PlaybackLink.state.playing}")
+
+        val js = when {
+            command == "toggle" ->
+                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('toggle');else{var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(b)b.click();}})()"
+
+            command == "play" -> {
+                if (PlaybackLink.state.playing) return
+                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('toggle');else{var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(b)b.click();}})()"
+            }
+
+            command == "pause" -> {
+                if (!PlaybackLink.state.playing) return
+                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('toggle');else{var b=document.querySelector('[data-testid=\"control-button-playpause\"]');if(b)b.click();}})()"
+            }
+
+            command == "next" ->
+                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('next');else{var b=document.querySelector('[data-testid=\"control-button-skip-forward\"]');if(b)b.click();}})()"
+
+            command == "prev" ->
+                "(function(){if(window.__spotifyDesktopClick)window.__spotifyDesktopClick('prev');else{var b=document.querySelector('[data-testid=\"control-button-skip-back\"]');if(b)b.click();}})()"
+
+            command.startsWith("seek:") -> {
+                val ms = command.removePrefix("seek:").toLongOrNull() ?: return
+                val seconds = ms / 1000.0
+                "(function(){var m=document.querySelector('audio,video');" +
+                    "if(m&&isFinite(m.duration)&&m.duration>30){m.currentTime=Math.max(0,Math.min(m.duration,$seconds));}})()"
+            }
+
+            else -> return
+        }
+        webView.evaluateJavascript(js, null)
+    }
+
+    /**
+     * Android WebView автоматически добавляет X-Requested-With: <package> ко всем запросам.
+     * Для Spotify Connect это яд: команда принимается (200 + ack_id), но не доставляется
+     * игроку (ack_timeout). Пустой custom header в профиле (webkit 1.16+) перекрывает
+     * автоматический заголовок; Chrome его не шлёт — поэтому там всё и работает.
+     */
+    private fun applyHeaderProfile() {
+        try {
+            val hasProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+            val hasHeaders = WebViewFeature.isFeatureSupported(WebViewFeature.CUSTOM_REQUEST_HEADERS)
+            Log.d(TAG, "Header profile support: MULTI_PROFILE=$hasProfile CUSTOM_REQUEST_HEADERS=$hasHeaders")
+            if (hasProfile && hasHeaders) {
+                val profile = ProfileStore.getInstance().getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+                profile.addCustomHeader(CustomHeader("X-Requested-With", "", setOf("*")))
+                WebViewCompat.setProfile(webView, Profile.DEFAULT_PROFILE_NAME)
+                Log.d(TAG, "X-Requested-With suppression profile applied")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Не удалось применить профиль заголовков", t)
+        }
+    }
+
+    private fun setupWebView() {
+        applyHeaderProfile()
+
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        // Кэш оболочки/ассетов. При наличии кэша WebView использует его даже офлайн,
+        // а онлайн — берёт свежее, когда кэш недоступен.
+        settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.loadsImagesAutomatically = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.mediaPlaybackRequiresUserGesture = false
+
+        // Разрешаем открытие окон из JS (нужно для OAuth-редиректов и входа в аккаунт),
+        // но окна должны открываться в этом же WebView, а не во внешнем браузере.
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(false)
+
+        // Масштабирование десктопной страницы под экран телефона
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+
+        // Запоминаем нативные UA-CH до любых override, чтобы возвращать их на login-хостах
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            try {
+                defaultUserAgentMetadata = WebSettingsCompat.getUserAgentMetadata(settings)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Не удалось прочитать исходные User-Agent Metadata", t)
+            }
+            desktopUserAgentMetadata = buildDesktopUserAgentMetadata()
+        }
+
+        // Desktop identity: UA-строка + UA-CH
+        applyIdentity(true)
+
+        // JS-шимы и монитор плеера
+        installDesktopScripts()
+
+        // Cookies важны для входа в аккаунт Spotify (включая сторонние cookies для accounts.spotify.com)
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (url != null) {
+                    val host = Uri.parse(url).host
+                    Log.d(TAG, "onPageStarted host=$host desktopIdentity=$desktopIdentity")
+                    if (host == "accounts.spotify.com") sawLoginHost = true
+                    val needDesktop = isDesktopHost(host)
+                    if (needDesktop != desktopIdentity) {
+                        Log.d(TAG, "identity switch needDesktop=$needDesktop -> loadUrl/url")
+                        // Страница загрузилась с неправильной identity — переключаем и перезагружаем один раз
+                        applyIdentity(needDesktop)
+                        // Раньше здесь был view.reload(): при переходе open.spotify → accounts.spotify
+                        // он мог перезагрузить ещё не закоммиченную навигацию обратно на open.spotify
+                        // (net::ERR_ABORTED), и кнопка «Войти» молча ничего не делала.
+                        // Грузим именно целевой url уже с новой identity.
+                        view?.post { if (!url.isNullOrEmpty()) view.loadUrl(url) else view.reload() }
+                    }
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                CookieManager.getInstance().flush()
+
+                // Проверяем региональную блокировку Spotify
+                if (url != null && url.contains("why-not-available")) {
+                    regionOverlay.visibility = View.VISIBLE
+                    return
+                }
+                regionOverlay.visibility = View.GONE
+
+                // Масштабируем десктопный layout под мобильный экран (только для Web Player)
+                val host = url?.let { Uri.parse(it).host } ?: ""
+                if (host == "open.spotify.com") {
+                    lastBridgeMessageAt = SystemClock.elapsedRealtime()
+                    // После логина WebView мог создать второй page-target (popup) —
+                    // состояние страницы тогда «залипает». Один раз пересоздаём Activity
+                    // (WebView перезапустится на open.spotify.com с одной сессией).
+                    if (sawLoginHost && !recreatedAfterLogin) {
+                        recreatedAfterLogin = true
+                        uiHandler.postDelayed({
+                            if (!isFinishing && !isDestroyed) recreate()
+                        }, 1500L)
+                    }
+                    // Подбираем масштаб так, чтобы десктопный layout шириной 1280 CSS-px
+                    // целиком помещался по ширине экрана телефона (не нужно скроллить вбок).
+                    val dm = resources.displayMetrics
+                    val scale = (dm.widthPixels / dm.density) / DESKTOP_WIDTH.toFloat()
+                    val scaleStr = String.format(java.util.Locale.US, "%.3f", scale)
+                    view?.evaluateJavascript(
+                        """
+                        (function() {
+                            let meta = document.querySelector('meta[name="viewport"]');
+                            if (!meta) {
+                                meta = document.createElement('meta');
+                                meta.name = 'viewport';
+                                document.head.appendChild(meta);
+                            }
+                            meta.content = 'width=$DESKTOP_WIDTH, initial-scale=$scaleStr, maximum-scale=3.0, user-scalable=yes';
+                            document.documentElement.style.zoom = '';
+                        })();
+                        """.trimIndent(),
+                        null
+                    )
+                    injectCustomCss()
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return false
+                Log.d(TAG, "shouldOverrideUrlLoading main=${request?.isForMainFrame} host=${Uri.parse(url).host}")
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    // Меняем identity только для основной навигации. iframe-ы (например,
+                    // login внутри open.spotify.com) не должны переключать UA главной страницы.
+                    if (request?.isForMainFrame == true) {
+                        val needDesktop = isDesktopHost(request.url.host)
+                        if (needDesktop != desktopIdentity) {
+                            // Менять userAgentString прямо во время этой навигации нельзя:
+                            // WebView отменяет запрос (net::ERR_ABORTED) и остаётся на старой
+                            // странице. Поэтому UA меняем, отменяем переход и грузим его заново.
+                            applyIdentity(needDesktop)
+                            view?.post { view.loadUrl(url) }
+                            return true
+                        }
+                    }
+                    return false
+                }
+                // Специальные схемы (spotify://, intent:// и т.п.) пробуем передать системе
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request?.grant(request.resources)
+            }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                Log.d("SpotifyWebView", "${consoleMessage?.message()} (${consoleMessage?.sourceId()}:${consoleMessage?.lineNumber()})")
+                return true
+            }
+        }
+
+        // Включаем сторонние cookies (нужно для входа через аккаунт Spotify)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::webView.isInitialized && webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Activity уже запущена (singleTask): просто показываем её, WebView не перезагружаем.
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized && lastBridgeMessageAt > 0L) {
+            // Grace-период после возврата из фона: даём JS-монитору прислать свежий state.
+            lastBridgeMessageAt = SystemClock.elapsedRealtime()
+        }
+        uiHandler.removeCallbacks(uiTicker)
+        uiHandler.post(uiTicker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(uiTicker)
+        CookieManager.getInstance().flush()
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(uiTicker)
+        PlaybackLink.onCommand = null
+        PlaybackLink.pendingCommand = null
+        // Activity закрывается (не Home): плеера больше нет — снимаем playing/wake lock.
+        PlaybackLink.updateState(PlaybackSnapshot())
+        CookieManager.getInstance().flush()
+        super.onDestroy()
+    }
+
+    private val desktopDocumentStartScript: String = """
+        (function () {
+          'use strict';
+          try {
+            // Офлайн-баннер + последний известный трек (сохраняется монитором в localStorage).
+            (function () {
+              function offlineShow() {
+                var b = document.getElementById('spotify-desktop-offline');
+                if (!b) {
+                  b = document.createElement('div');
+                  b.id = 'spotify-desktop-offline';
+                  b.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;background:#1db954;color:#04150b;padding:8px 12px;border-radius:12px;font:600 13px/1.3 sans-serif;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.5);';
+                  (document.documentElement || document.body).appendChild(b);
+                }
+                var last = null;
+                try { last = JSON.parse(localStorage.getItem('spotifyDesktopLast') || 'null'); } catch (e) {}
+                b.textContent = 'Нет сети — интерфейс из кэша, музыка недоступна' + (last && last.title ? ' · ' + last.title : '');
+                b.style.display = 'block';
+              }
+              function offlineHide() {
+                var b = document.getElementById('spotify-desktop-offline');
+                if (b) b.style.display = 'none';
+              }
+              var offlineBusy = false;
+              function offlineUpdate() {
+                if (navigator.onLine !== false) { offlineHide(); return; }
+                // navigator.onLine бывает false и при рабочей сети (например, через VPN):
+                // проверяем реальным запросом, прежде чем показывать баннер.
+                if (offlineBusy) return;
+                offlineBusy = true;
+                var done = false;
+                var finish = function (ok) { if (done) return; done = true; offlineBusy = false; if (ok) offlineHide(); else offlineShow(); };
+                setTimeout(function () { finish(false); }, 3500);
+                try {
+                  fetch(location.origin + '/favicon.ico?sdping=' + Date.now(), { cache: 'no-store' }).then(function (r) { finish(r.status < 500); }).catch(function () { finish(false); });
+                } catch (e2) { finish(false); }
+              }
+              window.addEventListener('offline', offlineUpdate);
+              window.addEventListener('online', offlineUpdate);
+              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', offlineUpdate); else offlineUpdate();
+            })();
+          } catch (e) {}
+          try {
+            // Детектор страниц-ошибок Spotify + авто-ретрай (15 c) + ручная кнопка «Повторить».
+            // При 504 на `/` сразу уходим на /search (он тогда отдаётся 200), оттуда SPA «Главная».
+            (function () {
+              var RETRY_MS = 15000;
+              var tick = null;
+              var nextAt = 0;
+              function isErrPage() {
+                try {
+                  if (document.readyState !== 'complete' || !document.body) return false;
+                  if (document.body.children.length > 8) return false;
+                  var t = document.body.textContent || '';
+                  if (t.length > 400) return false;
+                  return /upstream request timeout|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|Gateway Timeout|Service Unavailable/i.test(t);
+                } catch (e) { return false; }
+              }
+              function doRetry() {
+                try {
+                  var n = parseInt(sessionStorage.getItem('sdRetryN') || '0', 10) || 0;
+                  sessionStorage.setItem('sdRetryN', String(n + 1));
+                } catch (e) {}
+                if (location.pathname === '/') location.replace('https://open.spotify.com/search');
+                else location.reload();
+              }
+              function hideErr() {
+                var o = document.getElementById('sd-error-overlay');
+                if (o) o.remove();
+                document.documentElement.classList.remove('sd-error');
+                if (tick) { clearInterval(tick); tick = null; }
+              }
+              function showErr() {
+                document.documentElement.classList.add('sd-error');
+                var o = document.getElementById('sd-error-overlay');
+                if (!o) {
+                  o = document.createElement('div');
+                  o.id = 'sd-error-overlay';
+                  o.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:400 14px/1.4 sans-serif;';
+                  o.innerHTML = '<div style="font-size:22px;font-weight:700;">Spotify временно недоступен</div>' +
+                    '<div id="sd-error-sub" style="font-size:14px;opacity:.75;max-width:460px;"></div>' +
+                    '<button id="sd-error-retry" type="button" style="margin-top:8px;padding:10px 22px;border:0;border-radius:999px;background:#1ed760;color:#001b0a;font-weight:700;font-size:15px;cursor:pointer;">Повторить</button>';
+                  (document.documentElement || document.body).appendChild(o);
+                  o.querySelector('#sd-error-retry').addEventListener('click', doRetry);
+                }
+                if (!tick) {
+                  nextAt = Date.now() + RETRY_MS;
+                  tick = setInterval(function () {
+                    try {
+                      if (!isErrPage()) { hideErr(); return; }
+                      var left = Math.max(0, Math.ceil((nextAt - Date.now()) / 1000));
+                      var sub = document.getElementById('sd-error-sub');
+                      if (sub) sub.textContent = 'Сервер Spotify не ответил. Пробую снова через ' + left + ' с…';
+                      if (Date.now() >= nextAt) { clearInterval(tick); tick = null; doRetry(); }
+                    } catch (e) {}
+                  }, 500);
+                }
+              }
+              function check() {
+                try {
+                  if (isErrPage()) {
+                    if (location.pathname === '/' && !sessionStorage.getItem('sd504r')) {
+                      sessionStorage.setItem('sd504r', '1');
+                      location.replace('https://open.spotify.com/search');
+                      return;
+                    }
+                    showErr();
+                    return;
+                  }
+                  hideErr();
+                  if (document.readyState === 'complete' && document.body && document.body.children.length > 8) {
+                    if (sessionStorage.getItem('sd504r')) sessionStorage.removeItem('sd504r');
+                    if (sessionStorage.getItem('sdRetryN')) sessionStorage.removeItem('sdRetryN');
+                  }
+                } catch (e) {}
+              }
+              setInterval(check, 2000);
+              window.addEventListener('load', check);
+              check();
+            })();
+          } catch (e) {}
+          try {
+            // Нижняя навигация как в мобильном приложении (Figma reference): Главная / Поиск / Медиатека.
+            (function () {
+              var ICONS = {
+                home: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.7 2.4 11.2h2.8v9.1h5v-5.6h3.6v5.6h5v-9.1h2.8L12 2.7z"/></svg>',
+                search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21" stroke-linecap="round"/></svg>',
+                library: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4v16M9 4v16M14 5l5 15" stroke-linecap="round"/></svg>'
+              };
+              function build() {
+                if (document.getElementById('sd-bottom-nav')) return;
+                var nav = document.createElement('div');
+                nav.id = 'sd-bottom-nav';
+                nav.innerHTML = '<button data-nav="home">' + ICONS.home + '<span>Главная</span></button>' +
+                  '<button data-nav="search">' + ICONS.search + '<span>Поиск</span></button>' +
+                  '<button data-nav="library">' + ICONS.library + '<span>Медиатека</span></button>';
+                (document.documentElement || document.body).appendChild(nav);
+                nav.addEventListener('click', function (ev) {
+                  var b = ev.target && ev.target.closest ? ev.target.closest('button[data-nav]') : null;
+                  if (!b) return;
+                  var kind = b.getAttribute('data-nav');
+                  // SPA-переход через History API — без полной перезагрузки (мгновенно).
+                  // Раньше полной навигацией делали из-за сдвига layout при zoom 1.1;
+                  // zoom убран (v1.73) — SPA работает ровно.
+                  if (kind === 'search' || kind === 'library') {
+                    var spaPath = kind === 'search' ? '/search' : '/collection/tracks';
+                    var fallbackUrl = 'https://open.spotify.com' + spaPath;
+                    try {
+                      if (location.pathname !== spaPath) {
+                        history.pushState({}, '', spaPath);
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }
+                      setTimeout(function () { try { markActive(); } catch (e) {} }, 60);
+                      setTimeout(function () { try { markActive(); } catch (e) {} }, 500);
+                    } catch (e) { location.href = fallbackUrl; }
+                    return;
+                  }
+                  if (location.pathname !== '/') sdShowHomeSnap();
+                  var want = 'Главная';
+                  var all = document.querySelectorAll('button[aria-label], a[aria-label]');
+                  for (var i = 0; i < all.length; i++) {
+                    if ((all[i].getAttribute('aria-label') || '') === want) { all[i].click(); return; }
+                  }
+                  if (kind === 'home') { var h = document.querySelector('[data-testid="home-button"]'); if (h) h.click(); }
+                });
+                // --- v1.77: мгновенный возврат на Главную — показываем снимок, пока React рисует ---
+                var sdHomeSnap = null;
+                var sdSavedHomeSnap = null;
+                var sdHomeRaw = null;
+                try { sdHomeRaw = localStorage.getItem('sdHomeSnapV1'); } catch (e) {}
+                function sdParseSavedHomeSnap() {
+                  if (sdSavedHomeSnap || !sdHomeRaw) return;
+                  try {
+                    var sdObjSnap = JSON.parse(sdHomeRaw);
+                    if (sdObjSnap && sdObjSnap.html && (Date.now() - (sdObjSnap.ts || 0) < 12 * 3600 * 1000)) sdSavedHomeSnap = sdObjSnap;
+                    else { localStorage.removeItem('sdHomeSnapV1'); sdHomeRaw = null; }
+                  } catch (e) {}
+                }
+                try {
+                  if (window.requestIdleCallback) requestIdleCallback(function () { sdParseSavedHomeSnap(); }, { timeout: 2000 });
+                  else setTimeout(sdParseSavedHomeSnap, 1500);
+                } catch (e) {}
+                var sdSnapLayer = null;
+                var sdSnapTimer = null;
+                var sdSnapFor = null;
+                function sdHomeScroller() {
+                  var m = document.querySelector('main');
+                  var sc = m && m.parentElement && m.parentElement.parentElement;
+                  if (!sc) return null;
+                  if (getComputedStyle(sc).overflowY !== 'scroll') return null;
+                  return sc;
+                }
+                function sdCaptureHomeSnap(force) {
+                  try {
+                    if (!force && location.pathname !== '/') return;
+                    if (document.body.querySelector('[data-testid="skeleton-shortcut"]')) return;
+                    var sc = sdHomeScroller();
+                    var m = document.querySelector('main');
+                    if (!sc || !m) return;
+                    var r = m.getBoundingClientRect();
+                    if (!r.width || !r.height) return;
+                    sdHomeSnap = { node: sc.cloneNode(true), scrollTop: sc.scrollTop, x: r.x, y: r.y, w: r.width, h: r.height };
+                    var sdSnapToSave = sdHomeSnap;
+                    setTimeout(function () {
+                      try {
+                        localStorage.setItem('sdHomeSnapV1', JSON.stringify({ html: sdSnapToSave.node.outerHTML, top: sdSnapToSave.scrollTop, x: sdSnapToSave.x, y: sdSnapToSave.y, w: sdSnapToSave.w, h: sdSnapToSave.h, ts: Date.now() }));
+                      } catch (e) {}
+                    }, 400);
+                  } catch (e) {}
+                }
+                function sdHideHomeSnap() {
+                  try { if (sdSnapLayer && sdSnapLayer.parentNode) sdSnapLayer.parentNode.removeChild(sdSnapLayer); } catch (e) {}
+                  sdSnapLayer = null;
+                  sdSnapFor = null;
+                  if (sdSnapTimer) { clearInterval(sdSnapTimer); sdSnapTimer = null; }
+                  try { if (window.__sdNpvUpdate) window.__sdNpvUpdate(); } catch (e) {}
+                }
+                function sdShowHomeSnap(force) {
+                  try {
+                    sdParseSavedHomeSnap();
+                    if (!sdHomeSnap && sdSavedHomeSnap) {
+                      try {
+                        var sdWrap = document.createElement('div');
+                        sdWrap.innerHTML = sdSavedHomeSnap.html;
+                        var sdNd = sdWrap.firstElementChild;
+                        if (sdNd) sdHomeSnap = { node: sdNd, scrollTop: sdSavedHomeSnap.top || 0, x: sdSavedHomeSnap.x, y: sdSavedHomeSnap.y, w: sdSavedHomeSnap.w, h: sdSavedHomeSnap.h };
+                      } catch (e) {}
+                    }
+                    if (!sdHomeSnap || sdSnapLayer) return;
+                    if (!force && location.pathname === '/') return;
+                    var clone = sdHomeSnap.node.cloneNode(true);
+                    clone.style.width = '100%';
+                    clone.style.height = '100%';
+                    var layer = document.createElement('div');
+                    layer.id = 'sd-home-snap';
+                    layer.style.cssText = 'position:fixed;left:' + sdHomeSnap.x + 'px;top:' + sdHomeSnap.y + 'px;width:' + sdHomeSnap.w + 'px;height:' + sdHomeSnap.h + 'px;z-index:400;background:#000;overflow:hidden;pointer-events:none;';
+                    layer.appendChild(clone);
+                    (document.documentElement || document.body).appendChild(layer);
+                    clone.scrollTop = sdHomeSnap.scrollTop || 0;
+                    sdSnapLayer = layer;
+                    sdSnapFor = '/';
+                    var t0 = Date.now();
+                    sdSnapTimer = setInterval(function () {
+                      try {
+                        var ready = location.pathname === '/' && document.body.querySelectorAll('main section[data-testid="component-shelf"]').length > 0 && !document.body.querySelector('[data-testid="skeleton-shortcut"]') && (document.body.textContent || '').indexOf('Слушаем дальше') >= 0;
+                        if (ready || Date.now() - t0 > 6000) sdHideHomeSnap();
+                      } catch (e) { sdHideHomeSnap(); }
+                    }, 80);
+                  } catch (e) {}
+                }
+                var sdLibSnap = null;
+                var sdSavedLibSnap = null;
+                var sdLibRaw = null;
+                try { sdLibRaw = localStorage.getItem('sdLibSnapV1'); } catch (e) {}
+                function sdParseSavedLibSnap() {
+                  if (sdSavedLibSnap || !sdLibRaw) return;
+                  try {
+                    var sdObjLib = JSON.parse(sdLibRaw);
+                    if (sdObjLib && sdObjLib.html && (Date.now() - (sdObjLib.ts || 0) < 12 * 3600 * 1000)) sdSavedLibSnap = sdObjLib;
+                    else { localStorage.removeItem('sdLibSnapV1'); sdLibRaw = null; }
+                  } catch (e) {}
+                }
+                try {
+                  if (window.requestIdleCallback) requestIdleCallback(function () { sdParseSavedLibSnap(); }, { timeout: 2000 });
+                  else setTimeout(sdParseSavedLibSnap, 1500);
+                } catch (e) {}
+                function sdCaptureLibSnap(force) {
+                  try {
+                    if (!force && location.pathname !== '/collection/tracks') return;
+                    if (!document.body.querySelector('main [data-testid="playlist-page"]')) return;
+                    if (document.body.querySelectorAll('main [data-testid="tracklist-row"]').length === 0) return;
+                    var sc = sdHomeScroller();
+                    var m = document.querySelector('main');
+                    if (!sc || !m) return;
+                    var r = m.getBoundingClientRect();
+                    if (!r.width || !r.height) return;
+                    sdLibSnap = { node: sc.cloneNode(true), scrollTop: sc.scrollTop, x: r.x, y: r.y, w: r.width, h: r.height };
+                    var sdLibToSave = sdLibSnap;
+                    setTimeout(function () {
+                      try {
+                        localStorage.setItem('sdLibSnapV1', JSON.stringify({ html: sdLibToSave.node.outerHTML, top: sdLibToSave.scrollTop, x: sdLibToSave.x, y: sdLibToSave.y, w: sdLibToSave.w, h: sdLibToSave.h, ts: Date.now() }));
+                      } catch (e) {}
+                    }, 400);
+                  } catch (e) {}
+                }
+                function sdShowLibSnap(force) {
+                  try {
+                    sdParseSavedLibSnap();
+                    if (!sdLibSnap && sdSavedLibSnap) {
+                      try {
+                        var sdWrapLib = document.createElement('div');
+                        sdWrapLib.innerHTML = sdSavedLibSnap.html;
+                        var sdNdLib = sdWrapLib.firstElementChild;
+                        if (sdNdLib) sdLibSnap = { node: sdNdLib, scrollTop: sdSavedLibSnap.top || 0, x: sdSavedLibSnap.x, y: sdSavedLibSnap.y, w: sdSavedLibSnap.w, h: sdSavedLibSnap.h };
+                      } catch (e) {}
+                    }
+                    if (!sdLibSnap || sdSnapLayer) return;
+                    if (!force && location.pathname !== '/collection/tracks') return;
+                    var clone = sdLibSnap.node.cloneNode(true);
+                    clone.style.width = '100%';
+                    clone.style.height = '100%';
+                    var layer = document.createElement('div');
+                    layer.id = 'sd-lib-snap';
+                    layer.style.cssText = 'position:fixed;left:' + sdLibSnap.x + 'px;top:' + sdLibSnap.y + 'px;width:' + sdLibSnap.w + 'px;height:' + sdLibSnap.h + 'px;z-index:400;background:#000;overflow:hidden;pointer-events:none;';
+                    layer.appendChild(clone);
+                    (document.documentElement || document.body).appendChild(layer);
+                    clone.scrollTop = sdLibSnap.scrollTop || 0;
+                    sdSnapLayer = layer;
+                    sdSnapFor = '/collection/tracks';
+                    var t0 = Date.now();
+                    sdSnapTimer = setInterval(function () {
+                      try {
+                        var ready = location.pathname === '/collection/tracks' && !!document.body.querySelector('main [data-testid="playlist-page"]') && document.body.querySelectorAll('main [data-testid="tracklist-row"]').length > 0;
+                        if (ready || Date.now() - t0 > 6000) sdHideHomeSnap();
+                      } catch (e) { sdHideHomeSnap(); }
+                    }, 80);
+                  } catch (e) {}
+                }
+                var sdPageSnaps = {};
+                function sdIsCardPath(p) { return /^\/(album|playlist)\//.test(p || ''); }
+                function sdCapturePageSnap(path) {
+                  try {
+                    if (!sdIsCardPath(path)) return;
+                    if (!document.body.querySelector('main [data-testid="album-page"], main [data-testid="playlist-page"]')) return;
+                    if (document.body.querySelectorAll('main [data-testid="tracklist-row"]').length === 0) return;
+                    var sc = sdHomeScroller();
+                    var m = document.querySelector('main');
+                    if (!sc || !m) return;
+                    var r = m.getBoundingClientRect();
+                    if (!r.width || !r.height) return;
+                    sdPageSnaps[path] = { node: sc.cloneNode(true), scrollTop: sc.scrollTop, x: r.x, y: r.y, w: r.width, h: r.height };
+                    var keys = Object.keys(sdPageSnaps);
+                    while (keys.length > 3) { delete sdPageSnaps[keys.shift()]; }
+                    var sdPageToSave = sdPageSnaps[path];
+                    setTimeout(function () {
+                      try {
+                        var sdPk = [];
+                        for (var i3 = 0; i3 < localStorage.length; i3++) {
+                          var k3 = localStorage.key(i3);
+                          if (k3 && k3.indexOf('sdPageSnapV1:') === 0 && k3 !== 'sdPageSnapV1:' + path) sdPk.push(k3);
+                        }
+                        while (sdPk.length >= 4) { localStorage.removeItem(sdPk.shift()); }
+                        localStorage.setItem('sdPageSnapV1:' + path, JSON.stringify({ html: sdPageToSave.node.outerHTML, top: sdPageToSave.scrollTop, x: sdPageToSave.x, y: sdPageToSave.y, w: sdPageToSave.w, h: sdPageToSave.h, ts: Date.now() }));
+                      } catch (e) {}
+                    }, 400);
+                  } catch (e) {}
+                }
+                function sdShowPageSnap(path) {
+                  try {
+                    if (!sdPageSnaps[path]) {
+                      try {
+                        var sdRawPage = localStorage.getItem('sdPageSnapV1:' + path);
+                        if (sdRawPage) {
+                          var sdObjPage = JSON.parse(sdRawPage);
+                          if (sdObjPage && sdObjPage.html && (Date.now() - (sdObjPage.ts || 0) < 12 * 3600 * 1000)) {
+                            var sdWp = document.createElement('div');
+                            sdWp.innerHTML = sdObjPage.html;
+                            var sdNp = sdWp.firstElementChild;
+                            if (sdNp) sdPageSnaps[path] = { node: sdNp, scrollTop: sdObjPage.top || 0, x: sdObjPage.x, y: sdObjPage.y, w: sdObjPage.w, h: sdObjPage.h };
+                          } else localStorage.removeItem('sdPageSnapV1:' + path);
+                        }
+                      } catch (e) {}
+                    }
+                    var snap = sdPageSnaps[path];
+                    if (!snap || sdSnapLayer) return;
+                    var clone = snap.node.cloneNode(true);
+                    clone.style.width = '100%';
+                    clone.style.height = '100%';
+                    var layer = document.createElement('div');
+                    layer.id = 'sd-page-snap';
+                    layer.style.cssText = 'position:fixed;left:' + snap.x + 'px;top:' + snap.y + 'px;width:' + snap.w + 'px;height:' + snap.h + 'px;z-index:400;background:#000;overflow:hidden;pointer-events:none;';
+                    layer.appendChild(clone);
+                    (document.documentElement || document.body).appendChild(layer);
+                    clone.scrollTop = snap.scrollTop || 0;
+                    sdSnapLayer = layer;
+                    sdSnapFor = path;
+                    var t0 = Date.now();
+                    sdSnapTimer = setInterval(function () {
+                      try {
+                        var ready = location.pathname === path && !!(document.body.querySelector('main [data-testid="album-page"], main [data-testid="playlist-page"]')) && document.body.querySelectorAll('main [data-testid="tracklist-row"]').length > 0;
+                        if (ready || Date.now() - t0 > 6000) sdHideHomeSnap();
+                      } catch (e) { sdHideHomeSnap(); }
+                    }, 80);
+                  } catch (e) {}
+                }
+                window.__sdSnapDbg = function () { return { has: !!sdHomeSnap, lib: !!sdLibSnap, pages: Object.keys(sdPageSnaps), layer: !!sdSnapLayer, x: sdHomeSnap ? sdHomeSnap.x : null, hist: sdHistPath }; };
+                // v1.78: снимок Главной также при уходе в карточку (pushState) и возврате «Назад» (popstate)
+                var sdHistPath = location.pathname;
+                function sdOnHistChange() {
+                  try {
+                    var np = location.pathname;
+                    if (np === sdHistPath) return;
+                    var prev = sdHistPath;
+                    sdHistPath = np;
+                    if (prev === '/' && np !== '/') sdCaptureHomeSnap(true);
+                    if (np === '/' && prev !== '/') sdShowHomeSnap(true);
+                    if (prev === '/collection/tracks' && np !== '/collection/tracks') sdCaptureLibSnap(true);
+                    if (np === '/collection/tracks' && prev !== '/collection/tracks') sdShowLibSnap(true);
+                    if (sdIsCardPath(prev)) sdCapturePageSnap(prev);
+                    if (sdIsCardPath(np)) sdShowPageSnap(np);
+                    if (sdSnapLayer && sdSnapFor !== np) sdHideHomeSnap();
+                  } catch (e) {}
+                }
+                try {
+                  var sdOrigPush = history.pushState;
+                  history.pushState = function () { var r = sdOrigPush.apply(history, arguments); sdOnHistChange(); return r; };
+                  var sdOrigReplace = history.replaceState;
+                  history.replaceState = function () { var r = sdOrigReplace.apply(history, arguments); sdOnHistChange(); return r; };
+                  window.addEventListener('popstate', sdOnHistChange);
+                } catch (e) {}
+                // html { zoom: 1.1 } + visualViewport: fixed-элемент надо ставить по видимой высоте
+                // (100vh/100dvh тут = layout viewport 2341, а видно 1588); поднимаем на 30px
+                // над системной gesture-полосой.
+                function place() {
+                  var z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+                  var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+                  var top = (vh - 94 * z) / z;
+                  // Привязываем навигацию к низу бара: при pinch-zoom visualViewport.height
+                  // может вырасти (1772 вместо 1588), и nav уезжал вниз, оставляя дыру.
+                  var bar = document.querySelector('[data-testid="now-playing-bar"]');
+                  if (bar) {
+                    var bb = bar.getBoundingClientRect().bottom;
+                    if (bb > 0) {
+                      var byBar = (bb + 7) / z;
+                      top = byBar; // всегда вплотную под баром (не зависим от масштаба/vh)
+                    }
+                  }
+                  // В полноэкранном Now Playing/панелях бар не у самого низа — nav ставим
+                  // вплотную к низу экрана, чтобы под ним не просвечивал контент.
+                  if (document.documentElement.classList.contains('sd-npv-open')) {
+                    // в npv бар не у низа: растягиваем nav от низа бара до низа экрана,
+                    // чтобы между ними не просвечивал контент
+                    top = (vh - 110) / z;
+                    nav.style.setProperty('height', (110 / z) + 'px', 'important');
+                  } else {
+                    nav.style.removeProperty('height');
+                  }
+                  nav.style.setProperty('top', top + 'px', 'important');
+                  nav.style.setProperty('bottom', 'auto', 'important');
+                }
+                place();
+                setTimeout(place, 500);
+                window.addEventListener('resize', place);
+                if (window.visualViewport) window.visualViewport.addEventListener('resize', place);
+                window.__sdPlaceNav = place;
+              }
+              build();
+              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
+              setTimeout(build, 1500);
+              setTimeout(build, 5000);
+                var sdLastPath = null;
+                var sdChipsDone = false;
+                function markActive() {
+                  if (document.visibilityState === 'hidden') return;
+                  var navEl = document.getElementById('sd-bottom-nav');
+                  if (!navEl) return;
+                  var p = location.pathname;
+                  if (p !== sdLastPath) { sdLastPath = p; sdChipsDone = false; }
+                  var cur = p.indexOf('/search') === 0 ? 'search' : (p === '/' ? 'home' : 'library');
+                  var btns = navEl.querySelectorAll('button[data-nav]');
+                  for (var j = 0; j < btns.length; j++) {
+                    if (btns[j].getAttribute('data-nav') === cur) btns[j].classList.add('active');
+                    else btns[j].classList.remove('active');
+                  }
+                  // --- Home-шапка: приветствие + аватар (v1.44) ---
+                  var isHome = p === '/';
+                  if (document.documentElement.classList.contains('sd-home') !== isHome) {
+                    document.documentElement.classList.toggle('sd-home', isHome);
+                  }
+                  var hdr = document.getElementById('sd-home-header');
+                  if (isHome) {
+                    if (!hdr) {
+                      hdr = document.createElement('div');
+                      hdr.id = 'sd-home-header';
+                      hdr.innerHTML = '<div class="hi"></div><div class="av"></div>';
+                      (document.documentElement || document.body).appendChild(hdr);
+                    }
+                    var hh = new Date().getHours();
+                    var hi = (hh >= 5 && hh < 12) ? 'Доброе утро' : (hh >= 12 && hh < 17) ? 'Добрый день' : (hh >= 17 && hh < 23) ? 'Добрый вечер' : 'Доброй ночи';
+                    var hiEl = hdr.querySelector('.hi');
+                    if (hiEl && hiEl.textContent !== hi) hiEl.textContent = hi;
+                    // textContent вместо innerText — не форсирует layout (v1.76)
+                    var avLink = document.querySelector('[data-testid="user-widget-link"]');
+                    var ini = ((avLink && (avLink.textContent || '')) || 'K').trim().slice(0, 1) || 'K';
+                    var avEl = hdr.querySelector('.av');
+                    if (avEl && avEl.textContent !== ini) avEl.textContent = ini;
+                  } else if (hdr) {
+                    hdr.remove();
+                  }
+                  // --- чипы фильтров: чуть уменьшить ТОЛЬКО их строку, чтобы влезли все 4 ---
+                  // textContent (без layout); после успеха больше не сканируем до смены пути.
+                  if (!sdChipsDone) {
+                    var scs = document.querySelectorAll('[data-testid="carousel-scroller"]');
+                    for (var q = 0; q < scs.length; q++) {
+                      if ((scs[q].textContent || '').indexOf('Аудиокниги') >= 0) {
+                        if (scs[q].style.zoom !== '0.88') scs[q].style.setProperty('zoom', '0.88', 'important');
+                        sdChipsDone = true;
+                        break;
+                      }
+                    }
+                  }
+                }
+                setInterval(markActive, 1200);
+            })();
+          } catch (e) {}
+          try {
+            // Полноэкранный Now Playing (v1.40): штатный экран Spotify (data-npv-root) открывается
+            // в правом aside. Когда его обёртка получает aria-hidden="false" — ставим html.sd-npv-open,
+            // CSS показывает узел fixed на весь visualViewport. DOM НЕ переносим (React-события целы).
+            (function () {
+              var wasOpen = false;
+              var npvTick = 0;
+              function npvUpdate() {
+                if (document.visibilityState === 'hidden') return;
+                npvTick = (npvTick + 1) % 4;
+                var panelAside = document.querySelector('aside:not([data-testid="now-playing-bar"])');
+                var anc = panelAside ? panelAside.closest('[aria-hidden]') : null;
+                var open = !!(panelAside && anc && anc.getAttribute('aria-hidden') === 'false');
+                var html = document.documentElement;
+                // Прячем зелёную строку «Играет здесь: <устройство>» внутри now-playing bar —
+                // она обрезается и дублирует инфу.
+                var barEl = document.querySelector('[data-testid="now-playing-bar"]');
+                if (barEl) {
+                  for (var i = 0; i < barEl.children.length; i++) {
+                    var ch = barEl.children[i];
+                    if (ch.style.display !== 'none' && (ch.textContent || '').indexOf('Играет здесь') >= 0) {
+                      ch.style.setProperty('display', 'none', 'important');
+                    }
+                  }
+                }
+                // «Показать все» рядом с h2 съедает место — заголовки обрезаются. В мобильном
+                // референсе этих ссылок нет; скрываем их, чтобы заголовки влезали целиком.
+                if (npvTick === 0) {
+                  var seeAll = document.querySelectorAll('main button, main a');
+                  for (var k = 0; k < seeAll.length; k++) {
+                    if ((seeAll[k].textContent || '').trim() === 'Показать все' && seeAll[k].style.display !== 'none') {
+                      seeAll[k].style.setProperty('display', 'none', 'important');
+                    }
+                  }
+                }
+                if (open) {
+                  if (!wasOpen) {
+                    var z = parseFloat(getComputedStyle(html).zoom) || 1;
+                    var r = anc.getBoundingClientRect();
+                    var vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+                    var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+                    html.style.setProperty('--sd-npv-l', (-r.left / z) + 'px');
+                    html.style.setProperty('--sd-npv-t', (-r.top / z) + 'px');
+                    html.style.setProperty('--sd-npv-w', (vw / z) + 'px');
+                    html.style.setProperty('--sd-npv-h', (vh / z) + 'px');
+                    html.classList.add('sd-npv-open');
+                    var pa = panelAside.parentElement;
+                    while (pa && pa !== document.body && pa !== document.documentElement) {
+                      pa.classList.add('sd-panel-anc');
+                      pa = pa.parentElement;
+                    }
+                  }
+                } else if (wasOpen) {
+                  html.classList.remove('sd-npv-open');
+                  var pans = document.querySelectorAll('.sd-panel-anc');
+                  for (var pi = 0; pi < pans.length; pi++) pans[pi].classList.remove('sd-panel-anc');
+                }
+                if (open !== wasOpen && window.__sdPlaceNav) {
+                  window.__sdPlaceNav();
+                  setTimeout(window.__sdPlaceNav, 300);
+                  setTimeout(window.__sdPlaceNav, 800);
+                }
+                wasOpen = open;
+              }
+               window.__sdNpvUpdate = function () { npvTick = 3; npvUpdate(); };
+               setInterval(npvUpdate, 1200);
+              window.addEventListener('resize', npvUpdate);
+              if (window.visualViewport) window.visualViewport.addEventListener('resize', npvUpdate);
+            })();
+          } catch (e) {}
+          try {
+            // В Chrome есть window.chrome (runtime/loadTimes/csi/app), в WebView — undefined.
+            // Многие сайты проверяют его как признак «настоящего Chrome».
+            if (!window.chrome) {
+              window.chrome = {
+                runtime: {},
+                loadTimes: function () { return {}; },
+                csi: function () { return {}; },
+                app: { isInstalled: false }
+              };
+            }
+          } catch (e) {}
+          try {
+            // Более полный полифилл Media Session API (в WebView его нет, в Chrome есть).
+            // Простая заглушка ломала сайт: Spotify вызывает ещё и new MediaMetadata(...).
+            // Здесь есть классы MediaMetadata/MediaSession, metadata/playbackState,
+            // setActionHandler/setPositionState, add/removeEventListener.
+            if (!navigator.mediaSession) {
+              function MediaMetadata(init) {
+                init = init || {};
+                this.title = init.title || '';
+                this.artist = init.artist || '';
+                this.album = init.album || '';
+                this.artwork = init.artwork || [];
+              }
+              function MediaSession() { this._md = null; this._ps = 'none'; this._h = {}; }
+              Object.defineProperty(MediaSession.prototype, 'metadata', {
+                get: function () { return this._md; },
+                set: function (v) { this._md = v; },
+                configurable: true
+              });
+              Object.defineProperty(MediaSession.prototype, 'playbackState', {
+                get: function () { return this._ps; },
+                set: function (v) { this._ps = v; },
+                configurable: true
+              });
+              MediaSession.prototype.setActionHandler = function (a, h) { this._h[a] = h; };
+              MediaSession.prototype.setPositionState = function (s) { this._pos = s; };
+              MediaSession.prototype.setMicrophoneActive = function (m) {};
+              MediaSession.prototype.addEventListener = function () {};
+              MediaSession.prototype.removeEventListener = function () {};
+              window.MediaMetadata = MediaMetadata;
+              window.MediaSession = MediaSession;
+              var __ms = new MediaSession();
+              Object.defineProperty(Navigator.prototype, 'mediaSession', {
+                get: function () { return __ms; },
+                configurable: true
+              });
+            }
+          } catch (e) {}
+          try {
+            Object.defineProperty(Navigator.prototype, 'platform', {
+              get: function () { return 'Linux armv81'; },
+              configurable: true
+            });
+          } catch (e) {}
+          try {
+            Object.defineProperty(Navigator.prototype, 'maxTouchPoints', {
+              get: function () { return 5; },
+              configurable: true
+            });
+          } catch (e) {}
+          try {
+            if (navigator.userAgentData) {
+              var brands = [
+                { brand: 'Google Chrome', version: '159' },
+                { brand: 'Not/A)Brand', version: '8' },
+                { brand: 'Chromium', version: '159' }
+              ];
+              var fullBrands = [
+                { brand: 'Google Chrome', version: '159.0.8154.112' },
+                { brand: 'Not/A)Brand', version: '8.0.0.0' },
+                { brand: 'Chromium', version: '159.0.8154.112' }
+              ];
+              var fakeData = {
+                brands: brands,
+                mobile: false,
+                platform: 'Linux',
+                getHighEntropyValues: function () {
+                  return Promise.resolve({
+                    brands: brands,
+                    fullVersionList: fullBrands,
+                    mobile: false,
+                    platform: 'Linux',
+                    platformVersion: '',
+                    architecture: 'x86',
+                    bitness: '64',
+                    model: '',
+                    uaFullVersion: '159.0.8154.112',
+                    wow64: false
+                  });
+                },
+                toJSON: function () { return { brands: brands, mobile: false, platform: 'Linux' }; }
+              };
+              Object.defineProperty(Navigator.prototype, 'userAgentData', {
+                get: function () { return fakeData; },
+                configurable: true
+              });
+            }
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
+    /**
+     * Раз в секунду читает состояние web player и шлёт его в native.
+     * navigator.mediaSession в WebView отсутствует, поэтому опираемся на DOM и
+     * на <audio>/<video> элемент. Селекторы data-testid — как в текущем web player;
+     * при изменениях вёрстки есть fallback на медиа-элемент и document.title не нужен.
+     */
+    private val playbackMonitorScript: String = """
+        (function () {
+          'use strict';
+          if (window.__spotifyDesktopMonitorInstalled) return;
+          window.__spotifyDesktopMonitorInstalled = true;
+
+          function q(selectors) {
+            for (var i = 0; i < selectors.length; i++) {
+              var el = document.querySelector(selectors[i]);
+              if (el) return el;
+            }
+            return null;
+          }
+          function text(selectors) {
+            var el = q(selectors);
+            if (!el) return '';
+            return (el.textContent || '').replace(/\s+/g, ' ').trim();
+          }
+          function clockToMs(s) {
+            if (!s) return 0;
+            var parts = String(s).trim().split(':');
+            var n = 0;
+            for (var i = 0; i < parts.length; i++) {
+              var v = parseInt(parts[i], 10);
+              if (isNaN(v)) return 0;
+              n = n * 60 + v;
+            }
+            return n * 1000;
+          }
+          function send() {
+            try {
+              if (!window.SpotifyDesktop || !window.SpotifyDesktop.postMessage) return;
+              var media = q(['audio', 'video']);
+              var btn = q(['[data-testid="control-button-playpause"]']);
+              var label = btn ? (btn.getAttribute('aria-label') || btn.getAttribute('title') || '') : '';
+              // На странице бывает <video> (Canvas-анимация обложки, длительностью ~4 с).
+              // Поэтому playing определяем по кнопке play/pause, а не по media.paused.
+              var playing = btn ? /pause|пауз/i.test(label) : !!(media && !media.paused);
+              var title = text([
+                '[data-testid="context-item-link"]',
+                '[data-testid="context-item-info-title"]',
+                '[data-testid="nowplaying-track-link"]',
+                '[data-testid="now-playing-widget"] a'
+              ]);
+              var artist = text([
+                '[data-testid="now-playing-widget-v2-byline"]',
+                '[data-testid="context-item-info-artist"]',
+                '[data-testid="context-item-info-subtitle"]'
+              ]);
+              // Время берём из панели плеера (она знает про настоящий трек), а Canvas-<video>
+              // используем только как fallback и только если его длительность похожа на трек.
+              var positionMs = clockToMs(text(['[data-testid="playback-position"]']));
+              var durationMs = clockToMs(text(['[data-testid="playback-duration"]']));
+              var mediaLooksLikeTrack = !!(media && isFinite(media.duration) && media.duration > 30);
+              if (!durationMs && mediaLooksLikeTrack) durationMs = Math.round(media.duration * 1000);
+              if (!positionMs && mediaLooksLikeTrack && isFinite(media.currentTime)) positionMs = Math.round(media.currentTime * 1000);
+              try {
+                if (title) {
+                  var sdLastKey = title + '\n' + artist;
+                  if (sdLastKey !== window.__sdLastKey) {
+                    window.__sdLastKey = sdLastKey;
+                    localStorage.setItem('spotifyDesktopLast', JSON.stringify({ title: title, artist: artist }));
+                  }
+                }
+              } catch (e) {}
+              // --- рекламный режим: полностью выключаем звук рекламы ---
+              try {
+                var barNode = document.querySelector('[data-testid="now-playing-bar"]');
+                var barText = barNode ? (barNode.textContent || '') : '';
+                var isAd = /Объявление/.test(barText);
+                var muteBtn = document.querySelector('[data-testid="volume-bar-toggle-mute-button"]');
+                var muteLabel = muteBtn ? (muteBtn.getAttribute('aria-label') || '') : '';
+                if (isAd) {
+                  if (muteBtn && !/включить звук|unmute/i.test(muteLabel) && /выключить звук|mute/i.test(muteLabel)) {
+                    muteBtn.click();
+                    window.__spotifyAdMuted = true;
+                  }
+                } else if (window.__spotifyAdMuted) {
+                  window.__spotifyAdMuted = false;
+                  if (muteBtn && /включить звук|unmute/i.test(muteLabel)) muteBtn.click();
+                }
+              } catch (e) {}
+              window.SpotifyDesktop.postMessage(JSON.stringify({
+                t: 'state',
+                playing: !!playing,
+                title: title,
+                artist: artist,
+                positionMs: positionMs,
+                durationMs: durationMs,
+                hasTrack: !!(title || playing),
+                isAd: typeof isAd !== 'undefined' ? !!isAd : false
+              }));
+            } catch (e) {}
+          }
+          window.__spotifyDesktopSendState = send;
+          window.__spotifyDesktopClick = function (role) {
+            var map = {
+              toggle: [
+                '[data-testid="control-button-playpause"]',
+                'button[aria-label="Пауза"]', 'button[aria-label="Слушать"]',
+                'button[aria-label="Pause"]', 'button[aria-label="Play"]'
+              ],
+              next: [
+                '[data-testid="control-button-skip-forward"]',
+                'button[aria-label="Далее"]', 'button[aria-label="Next"]'
+              ],
+              prev: [
+                '[data-testid="control-button-skip-back"]',
+                'button[aria-label="Назад"]', 'button[aria-label="Previous"]'
+              ]
+            };
+            var sels = map[role] || [];
+            for (var i = 0; i < sels.length; i++) {
+              var el = document.querySelector(sels[i]);
+              if (el) { el.click(); return true; }
+            }
+            return false;
+          };
+          setInterval(send, 1000);
+          document.addEventListener('DOMContentLoaded', send);
+          window.addEventListener('load', send);
+        })();
+    """.trimIndent()
+}
