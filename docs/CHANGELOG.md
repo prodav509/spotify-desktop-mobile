@@ -9,6 +9,12 @@
 - Проверено: прямой `.click()` по этой кнопке сворачивает экран (npv=false, реклама исчезла). Фикс: убрана проверка offsetParent в обработчике.
 - Тест на v2.14: npv открывается; клик по #sd-back-float → npv=false.
 - versionName 2.14, versionCode 115.
+## 2.16 — градиент всего сайта через «Цветовая палитра → Свои цвета»
+
+- mobile.js: gradient state (localStorage sdGradientV1 {on,angle,c1,c2,c3}); applyGradient() → html[data-sd-gradient="1"] + --sd-site-gradient (linear-gradient). В редакторе: тумблер «Градиент фона сайта», 4 пресета (Закат/Аврора/Неон/Лес), слоты «Фон 1/2/3» (редактируются теми же HEX/RGB контролами, что Акцент/Шапка/Карточки), угол 0–360°, превью. Сохранение/отмена корректно откатывают gradient.
+- custom.css: в режиме градиента body рисует --sd-site-gradient, а .Root/.Root>div/.Root>div>div/main прозрачные — фон виден на всех страницах. Now Playing и полноэкранный текст НЕ перекрашиваются — у них остаётся палитра обложки/своя.
+- Проверено на v2.16: включение → data-sd-gradient=1, body linear-gradient(160deg,#0e0030,#5b00a8,#00c2ff), Root/main transparent; сохранение → sdGradientV1; reload → градиент сохранился; после теста выключен (savedGradient=null). Тема custom/accent не изменялись.
+- versionName 2.16, versionCode 117.
 ## 2.15 — полноэкранный текст по «Развернуть» + мгновенные стили (FOUC fix)
 
 - Lyrics: по «Текст песни» показывается небольшой блок под контролами (предпросмотр, h≈734, top≈763). Кнопка «Развернуть» внутри блока (перехват document click, сначала даём Spotify раскрыть полный текст) открывает собственный полноэкранный overlay #sd-lyrics-screen: 800×1668, z-index 2147483647, 50 строк 30px, скролл; закрытие ✕ и «⌄» (через window.__sdLfsClose, т.к. markActive в другом IIFE — была ReferenceError при локальной переменной).
