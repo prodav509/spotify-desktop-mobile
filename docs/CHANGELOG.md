@@ -1,7 +1,12 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.12.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.13.
 
+## 2.13 — play в мини-плеере без белой подложки; подписи плиток вплотную к картинкам
+
+- Play мини-плеера: у кнопки фон --sd-accent, но внутренний span.encore-inverted-light-set был белым кругом 40×40 → выглядело как белый круг в розовой обводке. Фикс: `[data-testid="now-playing-bar"].sd-mini button[data-sd-part="play"] > span` → background transparent, color inherit, box-shadow none; svg color inherit. Проверено: spanBg rgba(0,0,0,0), spanColor rgb(8,9,11), playBg rgb(214,88,193).
+- Плитки Главной: image-ссылка a:has(shortcut-image) из-за width:100% + flex-shrink сжималась до 152px с padding-left 110 → текст начинался на x=224 при конце картинки x=152 (зазор 72). Фикс: flex: 0 0 var(--tile); width: var(--tile); padding: 0. Теперь a=96×96, img 96×96, p.x=168 → gap 16px. Скрин подтверждает.
+- versionName 2.13, versionCode 114.
 ## 2.12 — принят PR #5 (custom-colors): свои HEX/RGB-цвета и обновлённый мини-плеер
 
 - Смержен PR #5 «Свои цвета через RGB и HEX, обновлённый мини-плеер» (custom-colors, 0c4c001; merge 0802510).

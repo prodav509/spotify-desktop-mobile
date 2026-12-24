@@ -1423,3 +1423,22 @@ html[data-sd-theme] #sd-bottom-nav button.active svg { color: var(--sd-highlight
 }
 .sd-mini:not(:has([data-sd-part="prev"])) { grid-template-columns: minmax(0,1fr) 40px 0 72px 64px !important; }
 .sd-mini:not(:has([data-sd-part="next"])) { grid-template-columns: minmax(0,1fr) 40px 64px 72px 0 !important; }
+
+/* v2.13: play в мини-плеере — один акцентный круг. Внутренний span Spotify
+   (encore-inverted-light-set) красит фон в белый; убираем его подложку. */
+[data-testid="now-playing-bar"].sd-mini button[data-sd-part="play"] > span,
+[data-testid="now-playing-bar"].sd-mini button[data-sd-part="play"] .e-101111-button-primary__inner {
+  background: transparent !important;
+  color: inherit !important;
+  box-shadow: none !important;
+}
+[data-testid="now-playing-bar"].sd-mini button[data-sd-part="play"] svg { color: inherit !important; }
+
+/* v2.13: текст плиток вплотную к картинке. Раньше image-ссылка растягивалась
+   padding-ом до 152px и текст начинался только с x=208 (зазор 72px). */
+html.sd-home a:has([data-testid="shortcut-image"]) {
+  flex: 0 0 var(--tile) !important;
+  width: var(--tile) !important;
+  padding: 0 !important;
+  overflow: hidden;
+}
