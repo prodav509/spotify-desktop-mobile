@@ -1756,6 +1756,37 @@ class MainActivity : AppCompatActivity() {
                   rpB.setAttribute('aria-pressed', rOn ? 'true' : 'false');
                 }
               }
+              // Keep Spotify's own buttons, links and seek input in their React tree.
+              // Only flatten wrappers between these controls and the footer.
+              var miniNodes = [];
+              function layoutMini(bar) {
+                var song = bar.querySelector('[data-testid="now-playing-widget"], .now-playing-widget-v2, [data-testid="context-item-info"]');
+                var art = bar.querySelector('[data-testid="cover-art-image"]');
+                var title = bar.querySelector('[data-testid="context-item-link"], [data-testid="context-item-info-title"], [data-testid="nowplaying-track-link"]');
+                while (song && song !== bar && ((art && !song.contains(art)) || (title && !song.contains(title)))) {
+                  song = song.parentElement;
+                }
+                var parts = [
+                  song && song !== bar && !song.querySelector('[data-testid="control-button-playpause"]') ? song : null,
+                  bar.querySelector('[data-testid="control-button-skip-back"]'),
+                  bar.querySelector('[data-testid="control-button-playpause"]'),
+                  bar.querySelector('[data-testid="control-button-skip-forward"]'),
+                  bar.querySelector('[data-testid="playback-progressbar"]')
+                ];
+                if (parts.every(function (node, i) { return node === miniNodes[i]; })) return;
+                bar.classList.remove('sd-mini');
+                bar.querySelectorAll('[data-sd-part]').forEach(function (el) { el.removeAttribute('data-sd-part'); });
+                miniNodes = parts;
+                if (parts.some(function (el) { return !el; })) return;
+                var names = ['song', 'prev', 'play', 'next', 'seek'];
+                parts.forEach(function (el, i) {
+                  el.setAttribute('data-sd-part', names[i]);
+                  for (var p = el.parentElement; p && p !== bar; p = p.parentElement) {
+                    p.setAttribute('data-sd-part', 'wrap');
+                  }
+                });
+                bar.classList.add('sd-mini');
+              }
               function npvUpdate() {
                 if (document.visibilityState === 'hidden') return;
                 npvTick = (npvTick + 1) % 4;
@@ -1767,9 +1798,10 @@ class MainActivity : AppCompatActivity() {
                 // она обрезается и дублирует инфу.
                 var barEl = document.querySelector('[data-testid="now-playing-bar"]');
                 if (barEl) {
+                  layoutMini(barEl);
                   for (var i = 0; i < barEl.children.length; i++) {
                     var ch = barEl.children[i];
-                    if (ch.style.display !== 'none' && (ch.textContent || '').indexOf('Играет здесь') >= 0) {
+                    if (!ch.querySelector('button') && ch.style.display !== 'none' && (ch.textContent || '').indexOf('Играет здесь') >= 0) {
                       ch.style.setProperty('display', 'none', 'important');
                     }
                   }
