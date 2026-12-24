@@ -1746,6 +1746,26 @@ class MainActivity : AppCompatActivity() {
               var mediaLooksLikeTrack = !!(media && isFinite(media.duration) && media.duration > 30);
               if (!durationMs && mediaLooksLikeTrack) durationMs = Math.round(media.duration * 1000);
               if (!positionMs && mediaLooksLikeTrack && isFinite(media.currentTime)) positionMs = Math.round(media.currentTime * 1000);
+              // v1.95: сторож застрявшего времени. После сна/фона/конца трека Spotify может
+              // показывать «Пауза», но текст позиции застывает на длительности (3:04 / 3:04) —
+              // тогда наша полоска стоит на 100%. Перезагрузка WebView возвращает часы и плеер.
+              try {
+                if (document.visibilityState !== 'hidden' && playing && durationMs > 0 && positionMs >= durationMs - 400) {
+                  var sdNow = Date.now();
+                  if (!window.__sdEndStuckAt) window.__sdEndStuckAt = sdNow;
+                  else if (sdNow - window.__sdEndStuckAt > 3500) {
+                    var sdLastReload = 0;
+                    try { sdLastReload = parseInt(sessionStorage.getItem('sdEndReloadAt') || '0', 10) || 0; } catch (e) {}
+                    if (sdNow - sdLastReload > 15000) {
+                      window.__sdEndStuckAt = 0;
+                      try { sessionStorage.setItem('sdEndReloadAt', String(sdNow)); } catch (e) {}
+                      location.reload();
+                    }
+                  }
+                } else {
+                  window.__sdEndStuckAt = 0;
+                }
+              } catch (e) {}
               try {
                 if (title) {
                   var sdLastKey = title + '\n' + artist;
