@@ -1568,6 +1568,7 @@ class MainActivity : AppCompatActivity() {
                 else if (cmd === 'devices') b = document.querySelector('button[aria-label="Подключиться к устройству"]') || document.querySelector('[data-testid="control-button-queue"]');
                 else if (cmd === 'share') b = document.querySelector('button[aria-label="Скопировать ссылку на трек"]') || document.querySelector('button[aria-label*="Скопировать"]');
                 if (b) b.click();
+                if (cmd === 'shuffle') window.__sdShuffleOn = !window.__sdShuffleOn;
               }
               function sdFigSeek(frac) {
                 var inp = document.querySelector('[data-testid="playback-progressbar"] input');
@@ -1638,7 +1639,21 @@ class MainActivity : AppCompatActivity() {
                   var btn = e.target && e.target.closest ? e.target.closest('[data-fig]') : null;
                   if (btn) {
                     var figCmd = btn.getAttribute('data-fig');
-                    if (figCmd === 'lyrics') { document.documentElement.classList.toggle('sd-fig-lyrics-on'); return; }
+                    if (figCmd === 'lyrics') {
+                      var lyOnNow = document.documentElement.classList.toggle('sd-fig-lyrics-on');
+                      if (lyOnNow) {
+                        setTimeout(function () {
+                          var lyb = document.querySelector('.sd-fig-lyrics-block');
+                          if (!lyb) return;
+                          var lybs = lyb.querySelectorAll('button');
+                          for (var lybi = 0; lybi < lybs.length; lybi++) {
+                            if ((lybs[lybi].textContent || '').trim() === 'Развернуть' && lybs[lybi].offsetParent) { lybs[lybi].click(); break; }
+                          }
+                          setTimeout(function () { try { lyb.scrollIntoView({ block: 'start' }); } catch (e) {} }, 250);
+                        }, 150);
+                      }
+                      return;
+                    }
                     sdFigCmd(figCmd);
                   }
                 });
@@ -1647,8 +1662,42 @@ class MainActivity : AppCompatActivity() {
                   tr.addEventListener('pointerdown', function (e) {
                     var r = tr.getBoundingClientRect();
                     if (r.width > 0) sdFigSeek((e.clientX - r.left) / r.width);
-                  });
-                }
+                });
+              }
+              }
+              // v2.03: подтянуть состояние лайка при открытии карточки (трек уже в «Любимых треках»)
+              function sdFigSyncLike() {
+                if (sdFigLikeBusy || window.__sdLiked !== undefined) return;
+                var mb = document.querySelector('[data-sd-npvmore] button[data-testid="more-button"]');
+                if (!mb) return;
+                sdFigLikeBusy = true;
+                mb.click();
+                var stry = 0;
+                var stm = setInterval(function () {
+                  stry++;
+                  var items = document.querySelectorAll('[role="menuitem"]');
+                  var found = null;
+                  for (var si = 0; si < items.length; si++) {
+                    var stx = (items[si].textContent || '').trim();
+                    if (stx.indexOf('Любимые треки') >= 0 && /^(Добавить|Удалить)/.test(stx)) { found = stx; break; }
+                  }
+                  if (found) {
+                    clearInterval(stm);
+                    window.__sdLiked = /^Удалить/.test(found);
+                    var shb = document.querySelector('.sd-fig-heart');
+                    if (shb) {
+                      shb.classList.toggle('sd-liked', window.__sdLiked);
+                      shb.textContent = window.__sdLiked ? '♥' : '♡';
+                      shb.setAttribute('aria-label', window.__sdLiked ? 'Удалить из любимых треков' : 'Добавить в любимые треки');
+                    }
+                    try { mb.click(); } catch (e) {}
+                    sdFigLikeBusy = false;
+                  } else if (stry > 20) {
+                    clearInterval(stm);
+                    try { mb.click(); } catch (e) {}
+                    sdFigLikeBusy = false;
+                  }
+                }, 100);
               }
               function sdFigPaint(panel) {
                 if (!panel) return;
@@ -1661,6 +1710,25 @@ class MainActivity : AppCompatActivity() {
                 if (pb) {
                   var want = st.playing ? SD_FIG_PATHS.pause : SD_FIG_PATHS.play;
                   if (pb.getAttribute('data-icon') !== want) { pb.setAttribute('data-icon', want); pb.innerHTML = sdFigSvg(want); pb.setAttribute('aria-label', st.playing ? 'Пауза' : 'Воспроизвести'); }
+                }
+                // v2.03: подсветка активных shuffle / repeat (repeat читаем из нативной кнопки)
+                var shB = panel.querySelector('.sd-fig-btn[data-fig="shuffle"]');
+                if (shB) {
+                  var shOn = !!window.__sdShuffleOn;
+                  if (shB.classList.contains('sd-on') !== shOn) {
+                    shB.classList.toggle('sd-on', shOn);
+                    shB.setAttribute('aria-pressed', shOn ? 'true' : 'false');
+                  }
+                }
+                var rpB = panel.querySelector('.sd-fig-btn[data-fig="repeat"]');
+                var rpN = document.querySelector('[data-testid="control-button-repeat"]');
+                if (rpB && rpN) {
+                  var rl = rpN.getAttribute('aria-label') || '';
+                  var rOne = /один трек/i.test(rl);
+                  var rAll = !rOne && !/^Не повторять/i.test(rl) && /Повторять/i.test(rl);
+                  rpB.classList.toggle('sd-on', rOne || rAll);
+                  rpB.classList.toggle('sd-one', rOne);
+                  rpB.setAttribute('aria-pressed', (rOne || rAll) ? 'true' : 'false');
                 }
               }
               function npvUpdate() {
@@ -1730,6 +1798,7 @@ class MainActivity : AppCompatActivity() {
                         window.__sdLikedTitle = sdLikeTitle;
                         window.__sdLiked = undefined;
                       }
+                      if (window.__sdLiked === undefined && !sdFigLikeBusy) sdFigSyncLike();
                       if (sdTitleEl && !sdTitleEl.querySelector('.sd-fig-heart')) {
                         var sdLikeBtn = document.createElement('button');
                         sdLikeBtn.className = 'sd-fig-heart';

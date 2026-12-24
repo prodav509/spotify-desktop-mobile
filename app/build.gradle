@@ -15,8 +15,8 @@ android {
         applicationId "com.spotify.desktop.mobile"
         minSdk 26
         targetSdk 34
-        versionCode 103
-        versionName "2.02"
+        versionCode 104
+        versionName "2.03"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -319,20 +319,35 @@ main a.sd-seeall::after { content: 'Все'; font-size: 12px; font-weight: 800; 
 /* ---------------- v1.94: Любимые треки — мобильные строки ----------------
    Скрываем #, Альбом, Дата добавления; остаются Название (1fr) и длительность. */
 html.sd-tracks main [data-testid="tracklist-row"] {
-  grid-template-columns: minmax(0, 1fr) 52px !important;
+  grid-template-columns: 40px minmax(0, 1fr) 52px !important;
   gap: 12px !important;
   height: 58px !important;
 }
-html.sd-tracks main [data-testid="tracklist-row"] > [role="gridcell"]:not([aria-colindex="2"]):not([aria-colindex="5"]) {
+html.sd-tracks main [data-testid="tracklist-row"] > [role="gridcell"]:not([aria-colindex="1"]):not([aria-colindex="2"]):not([aria-colindex="5"]) {
   display: none !important;
 }
 html.sd-tracks main [role="row"]:has(> [role="columnheader"]) {
-  grid-template-columns: minmax(0, 1fr) 52px !important;
+  grid-template-columns: 40px minmax(0, 1fr) 52px !important;
   gap: 12px !important;
 }
-html.sd-tracks main [role="row"] > [role="columnheader"]:not([aria-colindex="2"]):not([aria-colindex="5"]) {
+html.sd-tracks main [role="row"] > [role="columnheader"]:not([aria-colindex="1"]):not([aria-colindex="2"]):not([aria-colindex="5"]) {
   display: none !important;
 }
+/* v2.03: возвращаем кнопку запуска трека в строках списка */
+main [data-testid="tracklist-row"] > [aria-colindex="1"] button { opacity: 1 !important; }
+html.sd-tracks main [data-testid="tracklist-row"] > [aria-colindex="1"] button {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  width: 34px !important;
+  height: 34px !important;
+  align-items: center;
+  justify-content: center;
+  color: #1ed760 !important;
+  padding: 0 !important;
+}
+html.sd-tracks main [data-testid="tracklist-row"] > [aria-colindex="1"] button svg { width: 20px !important; height: 20px !important; }
+html.sd-tracks main [data-testid="tracklist-row"] > [aria-colindex="1"] span { display: none !important; }
 
 /* ---------------- fullscreen Now Playing (v1.40) ----------------
    Штатный экран «Сейчас играет» (data-npv-root) открывается в правом aside,
@@ -651,6 +666,39 @@ html.sd-npv-open .sd-fig-heart {
 }
 html.sd-npv-open .sd-fig-heart:active { transform: translateY(-50%) scale(0.88); }
 html.sd-npv-open .sd-fig-heart.sd-liked { color: #1ed760; }
+
+/* v2.03: название и исполнитель по центру */
+html.sd-npv-open .sd-fig-title {
+  justify-content: center !important;
+  text-align: center !important;
+  padding-left: 56px !important;
+  padding-right: 56px !important;
+}
+html.sd-npv-open .sd-fig-title > div:first-child {
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  text-align: center !important;
+}
+html.sd-npv-open .sd-fig-title a,
+html.sd-npv-open .sd-fig-title span { text-align: center !important; }
+
+/* v2.03: индикация активных shuffle / repeat */
+html.sd-npv-open .sd-fig-btn { position: relative; }
+html.sd-npv-open .sd-fig-btn.sd-on { color: #1ed760; }
+html.sd-npv-open .sd-fig-btn.sd-one::after {
+  content: '1';
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: #1ed760;
+}
+/* v2.03: глобально увеличиваем интерфейс */
+html { font-size: 18px !important; }
 html.sd-npv-open #sd-back-float {
   background: transparent !important;
   border-color: transparent !important;
