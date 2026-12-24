@@ -476,3 +476,82 @@ html.sd-npv-open .sd-fig-cover {
 }
 html.sd-npv-open .sd-fig-cover > * { display: none !important; }
 html.sd-npv-open .sd-fig-title { padding-top: 2px !important; }
+
+/* ---------------- v1.98: контролы и прогресс внутри Figma-карточки ---------------- */
+html.sd-npv-open [data-testid="now-playing-bar"] { visibility: hidden !important; }
+html.sd-npv-open .sd-fig-panel {
+  display: block !important;
+  width: 100% !important;
+  max-width: none !important;
+  box-sizing: border-box !important;
+  margin: 8px 0 0 !important;
+  padding: 0 22px !important;
+}
+html.sd-npv-open .sd-fig-progress { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+html.sd-npv-open .sd-fig-cur,
+html.sd-npv-open .sd-fig-dur {
+  min-width: 30px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+html.sd-npv-open .sd-fig-dur { text-align: right; }
+html.sd-npv-open .sd-fig-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.32);
+  cursor: pointer;
+  touch-action: none;
+}
+html.sd-npv-open .sd-fig-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: #ffffff; border-radius: 2px; }
+html.sd-npv-open .sd-fig-fill::after {
+  content: '';
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+html.sd-npv-open .sd-fig-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 8px 0; }
+html.sd-npv-open .sd-fig-btn {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+html.sd-npv-open .sd-fig-btn svg { width: 24px; height: 24px; display: block; }
+html.sd-npv-open .sd-fig-play {
+  flex: 0 0 auto;
+  width: 70px;
+  height: 70px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #111111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+  -webkit-tap-highlight-color: transparent;
+}
+html.sd-npv-open .sd-fig-play svg { width: 32px; height: 32px; display: block; }
+html.sd-npv-open .sd-fig-btn:active,
+html.sd-npv-open .sd-fig-play:active { transform: scale(0.92); }

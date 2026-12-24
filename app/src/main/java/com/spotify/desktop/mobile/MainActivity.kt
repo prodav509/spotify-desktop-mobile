@@ -1544,6 +1544,78 @@ class MainActivity : AppCompatActivity() {
             (function () {
               var wasOpen = false;
               var npvTick = 0;
+              // v1.98: Figma-панель внутри карточки Now Playing — прогресс, таймкоды, контролы.
+              function sdFigTime(ms) { var s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+              function sdFigSvg(d) { return '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="' + d + '"/></svg>'; }
+              var SD_FIG_PATHS = {
+                shuffle: 'M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z',
+                prev: 'M6 6h2v12H6zm3.5 6 8.5 6V6z',
+                next: 'm6 18 8.5-6L6 6v12zM16 6v12h2V6h-2z',
+                play: 'M8 5v14l11-7z',
+                pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+                repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z'
+              };
+              function sdFigCmd(cmd) {
+                var b = null;
+                if (cmd === 'toggle') b = document.querySelector('[data-testid="control-button-playpause"]');
+                else if (cmd === 'next') b = document.querySelector('[data-testid="control-button-skip-forward"]');
+                else if (cmd === 'prev') b = document.querySelector('[data-testid="control-button-skip-back"]');
+                else if (cmd === 'repeat') b = document.querySelector('[data-testid="control-button-repeat"]');
+                else if (cmd === 'shuffle') b = document.querySelector('[data-testid="control-button-shuffle"]') || document.querySelector('button[aria-label*="случайн"]') || document.querySelector('button[aria-label*="Shuffle"]');
+                if (b) b.click();
+              }
+              function sdFigSeek(frac) {
+                var inp = document.querySelector('[data-testid="playback-progressbar"] input');
+                if (!inp) return;
+                var k = null;
+                for (var kk in inp) { if (kk.indexOf('__reactProps') === 0) k = kk; }
+                if (!k) return;
+                var pr = inp[k];
+                var max = parseFloat(inp.max) || 0;
+                if (!max) return;
+                var val = max * Math.max(0, Math.min(1, frac));
+                try {
+                  var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                  setter.call(inp, String(val));
+                  pr.onChange({ target: inp, currentTarget: inp, persist: function () {}, preventDefault: function () {}, stopPropagation: function () {}, nativeEvent: { target: inp }, isTrusted: false });
+                } catch (e) {}
+              }
+              function sdFigBuild(panel) {
+                if (!panel || panel.getAttribute('data-sd-built') === '1') return;
+                panel.setAttribute('data-sd-built', '1');
+                panel.innerHTML = '<div class="sd-fig-progress"><span class="sd-fig-cur">0:00</span><div class="sd-fig-track"><div class="sd-fig-fill"></div></div><span class="sd-fig-dur">0:00</span></div>' +
+                  '<div class="sd-fig-controls">' +
+                  '<button class="sd-fig-btn" data-fig="shuffle" aria-label="Перемешать">' + sdFigSvg(SD_FIG_PATHS.shuffle) + '</button>' +
+                  '<button class="sd-fig-btn" data-fig="prev" aria-label="Предыдущий">' + sdFigSvg(SD_FIG_PATHS.prev) + '</button>' +
+                  '<button class="sd-fig-play" data-fig="toggle" aria-label="Пауза">' + sdFigSvg(SD_FIG_PATHS.pause) + '</button>' +
+                  '<button class="sd-fig-btn" data-fig="next" aria-label="Следующий">' + sdFigSvg(SD_FIG_PATHS.next) + '</button>' +
+                  '<button class="sd-fig-btn" data-fig="repeat" aria-label="Повтор">' + sdFigSvg(SD_FIG_PATHS.repeat) + '</button>' +
+                  '</div>';
+                panel.addEventListener('click', function (e) {
+                  var btn = e.target && e.target.closest ? e.target.closest('[data-fig]') : null;
+                  if (btn) sdFigCmd(btn.getAttribute('data-fig'));
+                });
+                var tr = panel.querySelector('.sd-fig-track');
+                if (tr) {
+                  tr.addEventListener('pointerdown', function (e) {
+                    var r = tr.getBoundingClientRect();
+                    if (r.width > 0) sdFigSeek((e.clientX - r.left) / r.width);
+                  });
+                }
+              }
+              function sdFigPaint(panel) {
+                if (!panel) return;
+                var st = window.__sdLastState || {};
+                var dur = st.durationMs || 0, pos = st.positionMs || 0;
+                var cur = panel.querySelector('.sd-fig-cur'); if (cur) cur.textContent = sdFigTime(pos);
+                var dd = panel.querySelector('.sd-fig-dur'); if (dd) dd.textContent = sdFigTime(dur);
+                var fill = panel.querySelector('.sd-fig-fill'); if (fill) fill.style.width = (dur > 0 ? Math.max(0, Math.min(100, pos / dur * 100)) : 0) + '%';
+                var pb = panel.querySelector('.sd-fig-play');
+                if (pb) {
+                  var want = st.playing ? SD_FIG_PATHS.pause : SD_FIG_PATHS.play;
+                  if (pb.getAttribute('data-icon') !== want) { pb.setAttribute('data-icon', want); pb.innerHTML = sdFigSvg(want); pb.setAttribute('aria-label', st.playing ? 'Пауза' : 'Воспроизвести'); }
+                }
+              }
               function npvUpdate() {
                 if (document.visibilityState === 'hidden') return;
                 npvTick = (npvTick + 1) % 4;
@@ -1600,9 +1672,20 @@ class MainActivity : AppCompatActivity() {
                       sdCover.classList.add('sd-fig-cover');
                       sdInfo.classList.add('sd-fig-info');
                       for (var sdi = 0; sdi < sdInfo.children.length; sdi++) {
+                        if (sdInfo.children[sdi].id === 'sd-fig-panel') continue;
                         if (sdi !== 1) sdInfo.children[sdi].classList.add('sd-fig-extra');
                         else sdInfo.children[sdi].classList.add('sd-fig-title');
                       }
+                      // v1.98: Figma-панель — прогресс, таймкоды, shuffle/prev/play/next/repeat
+                      var sdFigPanelEl = sdInfo.querySelector('#sd-fig-panel');
+                      if (!sdFigPanelEl) {
+                        sdFigPanelEl = document.createElement('div');
+                        sdFigPanelEl.id = 'sd-fig-panel';
+                        sdFigPanelEl.className = 'sd-fig-panel';
+                        sdInfo.appendChild(sdFigPanelEl);
+                      }
+                      sdFigBuild(sdFigPanelEl);
+                      sdFigPaint(sdFigPanelEl);
                       var sdArt = '';
                       var sdImgEl = sdCover.querySelector('img[data-testid="cover-art-image"]');
                       if (sdImgEl) sdArt = sdImgEl.currentSrc || sdImgEl.src || '';
@@ -1878,6 +1961,7 @@ class MainActivity : AppCompatActivity() {
                   sdBarEl.style.setProperty('--sd-progress', Math.max(0, Math.min(1, sdFrac)).toFixed(3));
                 }
               } catch (e) {}
+              try { window.__sdLastState = { playing: !!playing, positionMs: positionMs, durationMs: durationMs }; } catch (e) {}
               window.SpotifyDesktop.postMessage(JSON.stringify({
                 t: 'state',
                 playing: !!playing,

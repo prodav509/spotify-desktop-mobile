@@ -1,7 +1,15 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v1.97.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v1.98.
 
+## 1.98 — Figma-контролы внутри карточки Now Playing
+
+- Внутри `.sd-fig-info` после названия добавлена панель `#sd-fig-panel`: прогресс-линия с таймкодами (`sd-fig-cur/dur/fill`) и ряд кнопок shuffle · prev · большая белая Play (70px) · next · repeat (SVG-иконки).
+- Панель строится в npvUpdate (sdFigBuild/sdFigPaint), состояние берётся из `window.__sdLastState`, которое пишется в send() каждый тик.
+- Команды: toggle/prev/next/repeat/shuffle жмут нативные кнопки Spotify; слайдер — `pointerdown` по треку считает долю и вызывает React `onChange` у `[data-testid="playback-progressbar"] input` через нативный setter value.
+- Нижний бар в npv скрыт `visibility: hidden` (место сохраняет — nav не съезжает, дублей нет).
+- Проверено: панель на месте (5 кнопок), `cur 0:17→0:19`, fill 4.66%→5.21% после watchdog-reload; pointerdown на 50% → 3:05 / 6:05; play toggles; shuffle/repeat/prev/next — через нативные кнопки.
+- versionName 1.98, versionCode 99.
 ## 1.97 — Figma-style Now Playing
 
 - По референсу Figma (Spotify Music App): в полноэкранном Now Playing большая скруглённая обложка 560×560 по центру, тень 0 26px 60px, радиус 24px; под ней — только название/исполнитель и кнопка-сердце (статус лайка).
