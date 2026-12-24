@@ -1767,6 +1767,19 @@ class MainActivity : AppCompatActivity() {
                         sdLyB.classList.add('sd-fig-lyrics-block');
                         var sdLySec = sdLyB.querySelector('section');
                         if (sdLySec) sdLySec.classList.add('sd-fig-credits');
+                        // прячем и блоки «Об исполнителе»/«Сведения» в любой обёртке (не только section)
+                        var sdLyHeads = sdLyB.querySelectorAll('h1, h2, h3, h4');
+                        for (var lhi = 0; lhi < sdLyHeads.length; lhi++) {
+                          var lhTxt = (sdLyHeads[lhi].textContent || '').trim();
+                          if (/^(Сведения|Об исполнителе)/.test(lhTxt)) {
+                            var lhEl = sdLyHeads[lhi].closest ? sdLyHeads[lhi].closest('section') : null;
+                            if (!lhEl || !sdLyB.contains(lhEl)) {
+                              lhEl = sdLyHeads[lhi];
+                              while (lhEl.parentElement && lhEl.parentElement !== sdLyB) lhEl = lhEl.parentElement;
+                            }
+                            if (lhEl) lhEl.classList.add('sd-fig-credits');
+                          }
+                        }
                       }
                       var sdBackFloatEl = document.getElementById('sd-back-float');
                       if (sdBackFloatEl && sdBackFloatEl.textContent !== '⌄') sdBackFloatEl.textContent = '⌄';
