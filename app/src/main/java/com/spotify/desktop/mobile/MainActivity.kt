@@ -624,7 +624,8 @@ class MainActivity : AppCompatActivity() {
                     artist = json.optString("artist", ""),
                     positionMs = json.optLong("positionMs", 0L),
                     durationMs = json.optLong("durationMs", 0L),
-                    hasTrack = json.optBoolean("hasTrack", false)
+                    hasTrack = json.optBoolean("hasTrack", false),
+                    coverUrl = json.optString("cover", "")
                 )
             )
             // Команда из сценария Samsung (MediaButtonReceiver), отложенная до готовности WebView.
@@ -1640,6 +1641,9 @@ class MainActivity : AppCompatActivity() {
                 '[data-testid="context-item-info-artist"]',
                 '[data-testid="context-item-info-subtitle"]'
               ]);
+              // v1.92: обложка текущего трека — для artwork в MediaSession/уведомлении
+              var coverEl = document.querySelector('[data-testid="cover-art-image"]');
+              var cover = coverEl ? (coverEl.currentSrc || coverEl.src || '') : '';
               // Время берём из панели плеера (она знает про настоящий трек), а Canvas-<video>
               // используем только как fallback и только если его длительность похожа на трек.
               var positionMs = clockToMs(text(['[data-testid="playback-position"]']));
@@ -1678,6 +1682,7 @@ class MainActivity : AppCompatActivity() {
                 playing: !!playing,
                 title: title,
                 artist: artist,
+                cover: cover,
                 positionMs: positionMs,
                 durationMs: durationMs,
                 hasTrack: !!(title || playing),

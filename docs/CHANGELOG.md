@@ -2,6 +2,18 @@
 
 > Полная история разработки: от первой мобильной вёрстки (v1.37) до snapshot-оптимизаций (v1.91).
 
+## 1.92 — фон медиа-плашки из обложки трека (artwork)
+
+- В `send()` (JS) добавлено поле `cover` из `[data-testid="cover-art-image"]` (URL i.scdn.co).
+- PlaybackSnapshot: новое поле `coverUrl: String = ""`; handlePlaybackMessage читает `json.optString("cover","")`.
+- BackgroundAudioService: загрузка bitmap обложки в фоне (HttpURLConnection, UA Mozilla/5.0),
+  MediaMetadata получил METADATA_KEY_ALBUM_ART + ART + ART_URI, уведомление — `setLargeIcon(bitmap)`.
+  notificationKey включает coverUrl; после загрузки bitmap на main thread — принудительный notify.
+- Проверено на Samsung A55 (One UI): `android.largeIcon=Icon(BITMAP 101x101)` в dumpsys notification;
+  скриншот шторки — медиа-плашка показывает фон-обложку трека «Good Luck, Babe!» (арт фиолетово-розовый),
+  акцент/шкала подстроились. Раньше был зелёный градиент с «волной».
+- versionName 1.92, versionCode 93. APK пересобран; изменения закоммичены, релиз v1.92.
+
 # Spotify Desktop for Mobile (Android APK)
 
 ## Готовый APK

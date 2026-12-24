@@ -15,7 +15,8 @@ data class PlaybackSnapshot(
     val artist: String = "",
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val hasTrack: Boolean = false
+    val hasTrack: Boolean = false,
+    val coverUrl: String = ""
 )
 
 /**

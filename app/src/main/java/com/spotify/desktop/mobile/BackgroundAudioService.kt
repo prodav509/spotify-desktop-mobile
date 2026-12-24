@@ -15,15 +15,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import java.net.HttpURLConnection
+import java.net.URL
 
 class BackgroundAudioService : Service() {
 
@@ -41,6 +47,10 @@ class BackgroundAudioService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var notificationKey: String = ""
+    private var coverUrl: String = ""
+    private var coverBitmap: Bitmap? = null
+    private var coverLoadingUrl: String = ""
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val stateListener: (PlaybackSnapshot) -> Unit = { snapshot ->
         applyPlaybackState(snapshot)
@@ -117,14 +127,28 @@ class BackgroundAudioService : Service() {
 
     private fun applyPlaybackState(snapshot: PlaybackSnapshot) {
         val session = mediaSession
+        if (snapshot.coverUrl != coverUrl) {
+            coverUrl = snapshot.coverUrl
+            coverBitmap = null
+            coverLoadingUrl = ""
+            notificationKey = ""
+            if (coverUrl.isNotBlank()) loadCover(coverUrl)
+        }
         if (session != null) {
-            session.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, snapshot.title.ifBlank { "Spotify Desktop" })
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, snapshot.artist)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, snapshot.durationMs.coerceAtLeast(0L))
-                    .build()
-            )
+            val metadata = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, snapshot.title.ifBlank { "Spotify Desktop" })
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, snapshot.artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, snapshot.durationMs.coerceAtLeast(0L))
+            if (snapshot.coverUrl.isNotBlank()) {
+                metadata.putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, snapshot.coverUrl)
+                metadata.putString(MediaMetadata.METADATA_KEY_ART_URI, snapshot.coverUrl)
+            }
+            val bmp = coverBitmap
+            if (bmp != null) {
+                metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
+                metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, bmp)
+            }
+            session.setMetadata(metadata.build())
             val state = when {
                 snapshot.playing -> PlaybackState.STATE_PLAYING
                 snapshot.hasTrack -> PlaybackState.STATE_PAUSED
@@ -163,7 +187,8 @@ class BackgroundAudioService : Service() {
             snapshot.playing.toString(),
             snapshot.hasTrack.toString(),
             snapshot.title,
-            snapshot.artist
+            snapshot.artist,
+            snapshot.coverUrl
         ).joinToString("|")
     }
 
@@ -239,7 +264,7 @@ class BackgroundAudioService : Service() {
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
-        return Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(if (hasMeta) snapshot.title else "Spotify Desktop")
             .setContentText(if (hasMeta && snapshot.artist.isNotBlank()) snapshot.artist else "Фоновое воспроизведение")
@@ -252,7 +277,35 @@ class BackgroundAudioService : Service() {
             .addAction(action(android.R.drawable.ic_media_previous, "Предыдущий", ACTION_PREV))
             .addAction(action(toggleIcon, toggleLabel, ACTION_TOGGLE))
             .addAction(action(android.R.drawable.ic_media_next, "Следующий", ACTION_NEXT))
-            .build()
+        coverBitmap?.let { builder.setLargeIcon(it) }
+        return builder.build()
+    }
+
+    /** v1.92: загружает обложку трека для artwork в MediaSession / шторке / экране блокировки. */
+    private fun loadCover(url: String) {
+        if (url.isBlank()) return
+        coverLoadingUrl = url
+        Thread {
+            var bmp: Bitmap? = null
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 5000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                conn.inputStream.use { bmp = BitmapFactory.decodeStream(it) }
+                conn.disconnect()
+            } catch (t: Throwable) {
+                Log.w(TAG, "cover load failed", t)
+            }
+            val loaded = bmp
+            mainHandler.post {
+                if (coverLoadingUrl == url && loaded != null) {
+                    coverBitmap = loaded
+                    notificationKey = ""
+                    applyPlaybackState(PlaybackLink.state)
+                }
+            }
+        }.start()
     }
 
     private fun action(iconRes: Int, title: String, action: String): Notification.Action {
