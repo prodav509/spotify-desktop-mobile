@@ -1,7 +1,18 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.10.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.11.
 
+## 2.11 — принят PR #4 (stable-themes): без авто-перезагрузок, палитры, широкие строки (включает #3)
+
+- Смержен PR #4 «Устранить цикл перезагрузок WebView и добавить выбор цветовой палитры» (stable-themes, 214c0b7; merge 2b2cd5b). В него входит PR #3 (4e957a1) — PR #3 закрыт как включённый.
+- Убраны автоматические перезагрузки: bridge stale → только requestPlayerState(); удалён watchdog застрявшего таймера трека; 504-авторетрай заменён ручными кнопками; activity больше не пересоздаётся после логина.
+- mobile.js (новый asset, подключается в addDocumentStartJavaScript): 6 палитр (Классика/Океан/Ирис/Малина/Янтарь/Графит), кнопка-круг на главной и в меню ⋯, preview/Отмена/Сохранить в localStorage sdPaletteV1; gateway-детектор — один авто-переход /→/search за сессию (sdSearchFallbackV2), потом overlay с «Повторить» и «Открыть поиск».
+- Location-restore: один раз за сессию (sdVisitedV3), только с / и по regex внутренних маршрутов, через history.replaceState+popstate; больше не срабатывает на /search и др. Обновлён markActive (не сохранять при search/ошибке).
+- Мини-плеер: layoutMini() помечает song/prev/play/next/seek и wrap (data-sd-part, класс sd-mini); full-width строки треков, меньше отступы, выравнивание.
+- Безопасность: WebView debugging только в debuggable-сборке; onPermissionRequest только protected media для open.spotify.com:443; destroy WebView в onDestroy; addDocumentStart только для main frame; onPostMessage фильтр по origin.
+- tests/mobile-shell.cjs (Playwright Core; локально проходит у автора).
+- Проверено на устройстве: v2.11 установлена; pal=function, theme=green/saved=green, themeBtn есть; nav 0 навигаций за 8с, ready complete, main есть. Палитру открыл/выбрал/отменил — dialog закрывается, тема возвращается.
+- versionName 2.11, versionCode 112.
 ## 2.10 — фикс вечной перезагрузки (ping-pong / <-> /search)
 
 - Симптом: приложение уходило в бесконечную загрузку; CDP Page.frameNavigated показывал `/` → `/search` → `/` → `/search` примерно каждые 1.7с; logcat — лавина onPageStarted.
