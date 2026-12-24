@@ -170,7 +170,6 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        column.addView(createTopBar())
         column.addView(webView)
         rootLayout.addView(column)
 
@@ -406,8 +405,10 @@ class MainActivity : AppCompatActivity() {
 
         val fresh = lastBridgeMessageAt > 0 &&
             SystemClock.elapsedRealtime() - lastBridgeMessageAt <= 8000L
-        bridgeStatusView.text = if (fresh) "●" else "○"
-        bridgeStatusView.setTextColor(Color.parseColor(if (fresh) "#1DB954" else "#777777"))
+        if (::bridgeStatusView.isInitialized) {
+            bridgeStatusView.text = if (fresh) "●" else "○"
+            bridgeStatusView.setTextColor(Color.parseColor(if (fresh) "#1DB954" else "#777777"))
+        }
     }
 
     /**
@@ -616,7 +617,9 @@ class MainActivity : AppCompatActivity() {
         lastBridgeMessageAt = SystemClock.elapsedRealtime()
         try {
             val json = JSONObject(data)
-            if (json.optString("t") != "state") return
+            val type = json.optString("t")
+            if (type == "menu") { showMoreMenu(); return }
+            if (type != "state") return
             PlaybackLink.updateState(
                 PlaybackSnapshot(
                     playing = json.optBoolean("playing", false),
@@ -642,6 +645,25 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             Log.w(TAG, "Некорректное сообщение моста", t)
         }
+    }
+
+    /**
+     * v1.94: меню «⋯» в мобильной шапке. Сюда переехали «Обновить» и «Фон»
+     * из удалённой верхней панели «Назад · Обновить · Фон».
+     */
+    private fun showMoreMenu() {
+        if (!::webView.isInitialized) return
+        val options = arrayOf("⟳  Обновить страницу", "🔋  Фоновая работа (без оптимизации)")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Spotify Desktop")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> manualReload()
+                    1 -> requestIgnoreBatteryOptimization()
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     /** Команды из MediaSession/уведомления: кликаем кнопки web player или меняем currentTime. */
@@ -1051,6 +1073,19 @@ class MainActivity : AppCompatActivity() {
                   var b = ev.target && ev.target.closest ? ev.target.closest('button[data-nav]') : null;
                   if (!b) return;
                   var kind = b.getAttribute('data-nav');
+                  // v1.94: если открыт полноэкранный Now Playing — сначала закрываем его,
+                  // иначе вкладка меняет path, а npv остаётся висеть поверх.
+                  if (document.documentElement.classList.contains('sd-npv-open')) {
+                    try {
+                      var npvBtns = document.querySelectorAll('button[aria-label]');
+                      for (var nvi = 0; nvi < npvBtns.length; nvi++) {
+                        if (/Скрыть экран/i.test(npvBtns[nvi].getAttribute('aria-label') || '') && npvBtns[nvi].offsetParent) {
+                          npvBtns[nvi].click();
+                          break;
+                        }
+                      }
+                    } catch (e) {}
+                  }
                   // SPA-переход через History API — без полной перезагрузки (мгновенно).
                   // Раньше полной навигацией делали из-за сдвига layout при zoom 1.1;
                   // zoom убран (v1.73) — SPA работает ровно.
@@ -1367,37 +1402,73 @@ class MainActivity : AppCompatActivity() {
                   var navEl = document.getElementById('sd-bottom-nav');
                   if (!navEl) return;
                   var p = location.pathname;
-                  if (p !== sdLastPath) { sdLastPath = p; sdChipsDone = false; }
+                  if (p !== sdLastPath) {
+                    sdLastPath = p;
+                    sdChipsDone = false;
+                    document.documentElement.classList.remove('sd-hdr-hide');
+                    if (window.__sdHdrScroll) { window.__sdHdrScroll.last = 0; window.__sdHdrScroll.hidden = false; }
+                  }
                   var cur = p.indexOf('/search') === 0 ? 'search' : (p === '/' ? 'home' : 'library');
                   var btns = navEl.querySelectorAll('button[data-nav]');
                   for (var j = 0; j < btns.length; j++) {
                     if (btns[j].getAttribute('data-nav') === cur) btns[j].classList.add('active');
                     else btns[j].classList.remove('active');
                   }
-                  // --- Home-шапка: приветствие + аватар (v1.44) ---
+                  // --- v1.94: мобильные шапки (Главная / внутренние страницы) ---
+                  var root = document.documentElement;
                   var isHome = p === '/';
-                  if (document.documentElement.classList.contains('sd-home') !== isHome) {
-                    document.documentElement.classList.toggle('sd-home', isHome);
-                  }
+                  var isSearch = p.indexOf('/search') === 0;
+                  var isTracks = p === '/collection/tracks';
+                  root.classList.toggle('sd-home', isHome);
+                  root.classList.toggle('sd-search', isSearch);
+                  root.classList.toggle('sd-tracks', isTracks);
+                  var avLink2 = document.querySelector('[data-testid="user-widget-link"]');
+                  var ini2 = ((avLink2 && (avLink2.textContent || '')) || 'K').trim().slice(0, 1) || 'K';
                   var hdr = document.getElementById('sd-home-header');
-                  if (isHome) {
+                  var phdr = document.getElementById('sd-page-header');
+                  var wantHomeHdr = isHome;
+                  var wantPageHdr = !isHome && !isSearch;
+                  if (wantHomeHdr) {
+                    if (phdr) phdr.remove();
                     if (!hdr) {
                       hdr = document.createElement('div');
                       hdr.id = 'sd-home-header';
-                      hdr.innerHTML = '<div class="hi"></div><div class="av"></div>';
+                      hdr.innerHTML = '<div class="hi"></div><button class="more" aria-label="Меню">⋯</button><div class="av"></div>';
                       (document.documentElement || document.body).appendChild(hdr);
                     }
-                    var hh = new Date().getHours();
-                    var hi = (hh >= 5 && hh < 12) ? 'Доброе утро' : (hh >= 12 && hh < 17) ? 'Добрый день' : (hh >= 17 && hh < 23) ? 'Добрый вечер' : 'Доброй ночи';
+                    var hh2 = new Date().getHours();
+                    var hi = (hh2 >= 5 && hh2 < 12) ? 'Доброе утро' : (hh2 >= 12 && hh2 < 17) ? 'Добрый день' : (hh2 >= 17 && hh2 < 23) ? 'Добрый вечер' : 'Доброй ночи';
                     var hiEl = hdr.querySelector('.hi');
                     if (hiEl && hiEl.textContent !== hi) hiEl.textContent = hi;
-                    // textContent вместо innerText — не форсирует layout (v1.76)
-                    var avLink = document.querySelector('[data-testid="user-widget-link"]');
-                    var ini = ((avLink && (avLink.textContent || '')) || 'K').trim().slice(0, 1) || 'K';
                     var avEl = hdr.querySelector('.av');
-                    if (avEl && avEl.textContent !== ini) avEl.textContent = ini;
-                  } else if (hdr) {
-                    hdr.remove();
+                    if (avEl && avEl.textContent !== ini2) avEl.textContent = ini2;
+                  } else if (hdr) { hdr.remove(); }
+                  if (wantPageHdr) {
+                    if (!phdr) {
+                      phdr = document.createElement('div');
+                      phdr.id = 'sd-page-header';
+                      phdr.innerHTML = '<button class="bk" aria-label="Назад">‹</button><div class="ttl"></div><button class="more" aria-label="Меню">⋯</button><div class="av"></div>';
+                      (document.documentElement || document.body).appendChild(phdr);
+                      var bk = phdr.querySelector('.bk');
+                      if (bk) bk.addEventListener('click', function () { if (window.history.length > 1) window.history.back(); else location.href = '/'; });
+                    }
+                    var ttl = phdr.querySelector('.ttl');
+                    var h1s = document.querySelector('main h1');
+                    var ttlText = h1s ? (h1s.textContent || '').trim() : '';
+                    if (!ttlText) ttlText = 'Spotify';
+                    if (ttl && ttl.textContent !== ttlText) ttl.textContent = ttlText;
+                    var avEl2 = phdr.querySelector('.av');
+                    if (avEl2 && avEl2.textContent !== ini2) avEl2.textContent = ini2;
+                  } else if (phdr) { phdr.remove(); }
+                  // ⋯ в шапках → нативное меню (Обновить / Фон)
+                  var mores = document.querySelectorAll('#sd-home-header .more, #sd-page-header .more');
+                  for (var mi = 0; mi < mores.length; mi++) {
+                    if (mores[mi].getAttribute('data-sd-bound') !== '1') {
+                      mores[mi].setAttribute('data-sd-bound', '1');
+                      mores[mi].addEventListener('click', function () {
+                        try { window.SpotifyDesktop.postMessage(JSON.stringify({ t: 'menu' })); } catch (e) {}
+                      });
+                    }
                   }
                   // --- чипы фильтров: чуть уменьшить ТОЛЬКО их строку, чтобы влезли все 4 ---
                   // textContent (без layout); после успеха больше не сканируем до смены пути.
@@ -1413,6 +1484,28 @@ class MainActivity : AppCompatActivity() {
                   }
                 }
                 setInterval(markActive, 1200);
+                // v1.94: шапка прячется при скролле вниз и возвращается при скролле вверх
+                if (!window.__sdHdrScrollBound) {
+                  window.__sdHdrScrollBound = true;
+                  window.__sdHdrScroll = { last: 0, hidden: false };
+                  document.addEventListener('scroll', function (e) {
+                    var t = e.target;
+                    var y = 0;
+                    if (t === document || t === document.documentElement || t === document.body) y = window.scrollY || document.documentElement.scrollTop || 0;
+                    else if (t && t.scrollTop !== undefined) y = t.scrollTop;
+                    else return;
+                    var hs = window.__sdHdrScroll;
+                    var hhide = hs.hidden;
+                    if (y <= 8) hhide = false;
+                    else if (y > hs.last + 14) hhide = true;
+                    else if (y < hs.last - 14) hhide = false;
+                    hs.last = y;
+                    if (hhide !== hs.hidden) {
+                      hs.hidden = hhide;
+                      document.documentElement.classList.toggle('sd-hdr-hide', hhide);
+                    }
+                  }, true);
+                }
             })();
           } catch (e) {}
           try {
@@ -1445,8 +1538,8 @@ class MainActivity : AppCompatActivity() {
                 if (npvTick === 0) {
                   var seeAll = document.querySelectorAll('main button, main a');
                   for (var k = 0; k < seeAll.length; k++) {
-                    if ((seeAll[k].textContent || '').trim() === 'Показать все' && seeAll[k].style.display !== 'none') {
-                      seeAll[k].style.setProperty('display', 'none', 'important');
+                    if ((seeAll[k].textContent || '').trim() === 'Показать все' && !seeAll[k].classList.contains('sd-seeall')) {
+                      seeAll[k].classList.add('sd-seeall');
                     }
                   }
                 }
@@ -1677,6 +1770,13 @@ class MainActivity : AppCompatActivity() {
                 } else if (window.__spotifyAdMuted) {
                   window.__spotifyAdMuted = false;
                   if (muteBtn && /включить звук|unmute/i.test(muteLabel)) muteBtn.click();
+                }
+              } catch (e) {}
+              try {
+                var sdBarEl = document.querySelector('[data-testid="now-playing-bar"]');
+                if (sdBarEl) {
+                  var sdFrac = (durationMs > 0) ? (positionMs / durationMs) : 0;
+                  sdBarEl.style.setProperty('--sd-progress', Math.max(0, Math.min(1, sdFrac)).toFixed(3));
                 }
               } catch (e) {}
               window.SpotifyDesktop.postMessage(JSON.stringify({

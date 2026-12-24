@@ -74,12 +74,14 @@ main {
   margin-right: 0 !important;
 }
 
-/* заголовки секций: 24px обрезались («Слушаем…») — 20px влезают целиком */
-main h2 { font-size: 20px !important; }
+/* v1.94: заголовки секций крупнее и жирнее — сильная иерархия */
+main h2 { font-size: clamp(20px, 2.75vw, 24px) !important; font-weight: 800 !important; letter-spacing: -0.3px !important; }
 
 /* ---------------- Home header (v1.44): приветствие + аватар ---------------- */
-html.sd-home [data-testid="global-nav-bar"] { display: none !important; }
+/* v1.94: десктопный global-nav прячем везде, кроме /search (там живёт поле поиска) */
+html:not(.sd-search) [data-testid="global-nav-bar"] { display: none !important; }
 html.sd-home main { padding-top: 84px !important; }
+html:not(.sd-home):not(.sd-search) main { padding-top: 76px !important; }
 #sd-home-header {
   position: fixed;
   top: 0;
@@ -97,10 +99,12 @@ html.sd-home main { padding-top: 84px !important; }
   background: linear-gradient(180deg, #161616 0%, #0d0d0d 100%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
-#sd-home-header .hi { font-size: 22px; font-weight: 800; color: #fff; letter-spacing: -0.3px; }
-#sd-home-header .av {
+#sd-home-header .hi { font-size: 22px; font-weight: 800; color: #fff; letter-spacing: -0.3px; flex: 1; min-width: 0; }
+#sd-home-header .av,
+#sd-page-header .av {
   width: 36px;
   height: 36px;
+  flex: 0 0 auto;
   border-radius: 50%;
   background: linear-gradient(135deg, #1ed760, #0d6b32);
   color: #04150b;
@@ -110,6 +114,83 @@ html.sd-home main { padding-top: 84px !important; }
   font-weight: 800;
   font-size: 16px;
 }
+
+/* v1.94: меню ⋯ (Обновить / Фон) в обеих шапках */
+#sd-home-header .more,
+#sd-page-header .more {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #cfcfcf;
+  font-size: 22px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#sd-home-header .more:active,
+#sd-page-header .more:active { background: rgba(255, 255, 255, 0.1); transform: scale(0.9); }
+
+/* v1.94: мобильная шапка внутренних страниц — назад + заголовок + ⋯ + аватар */
+#sd-page-header {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 6px;
+  box-sizing: border-box;
+  z-index: 500;
+  background: linear-gradient(180deg, #161616 0%, #0d0d0d 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+#sd-page-header .bk {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  padding: 0 0 3px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 32px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#sd-page-header .bk:active { background: rgba(255, 255, 255, 0.1); transform: scale(0.92); }
+#sd-page-header .ttl {
+  flex: 1;
+  min-width: 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* v1.94: шапка уезжает вверх при скролле вниз и возвращается при скролле вверх */
+#sd-home-header,
+#sd-page-header { transition: transform 0.18s ease; }
+html.sd-hdr-hide #sd-home-header,
+html.sd-hdr-hide #sd-page-header { transform: translateX(-50%) translateY(-110%); }
 
 /* dark ambient background behind the phone column */
 body {
@@ -161,6 +242,100 @@ body {
   overflow: hidden !important;
 }
 
+/* ---------------- v1.94: мини-плеер упрощён ----------------
+   Оставляем обложку/название/исполнитель, play/pause и next.
+   Всё остальное — в полноэкранном Now Playing. */
+[data-testid="now-playing-bar"] { position: relative !important; }
+[data-testid="now-playing-bar"] [data-testid="control-button-skip-back"],
+[data-testid="now-playing-bar"] [data-testid="control-button-repeat"],
+[data-testid="now-playing-bar"] [data-testid="control-button-shuffle"],
+[data-testid="now-playing-bar"] [data-testid="lyrics-button"],
+[data-testid="now-playing-bar"] [data-testid="control-button-queue"],
+[data-testid="now-playing-bar"] .volume-bar,
+[data-testid="now-playing-bar"] [data-testid="playback-position"],
+[data-testid="now-playing-bar"] [data-testid="playback-duration"],
+[data-testid="now-playing-bar"] [data-testid="playback-progressbar"] {
+  display: none !important;
+}
+/* shuffle и «Добавить в плейлист» без стабильного data-testid — по aria-label */
+[data-testid="now-playing-bar"] button[aria-label*="случайн"],
+[data-testid="now-playing-bar"] button[aria-label*="Shuffle"],
+[data-testid="now-playing-bar"] button[aria-label*="плейлист"] {
+  display: none !important;
+}
+/* пустая строка прогресса/времени больше не занимает высоту */
+[data-testid="now-playing-bar"] div:has(> [data-testid="playback-position"]) { display: none !important; }
+/* правый блок (Текст ↗, Очередь, Устройства, громкость) скрываем целиком */
+[data-testid="now-playing-bar"] div:has(> div > [data-testid="lyrics-button"]) { display: none !important; }
+/* блок с обложкой/текстом растягиваем на всю ширину */
+[data-testid="now-playing-bar"] div:has(> div > .now-playing-widget-v2) { flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; }
+/* центр — только play/pause + next, прижаты вправо */
+[data-testid="now-playing-bar"] div:has(> .player-controls) { flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; }
+[data-testid="now-playing-bar"] .player-controls { width: auto !important; min-width: 0 !important; height: 40px !important; }
+[data-testid="now-playing-bar"] .general-controls { width: auto !important; min-width: 0 !important; height: 40px !important; gap: 6px !important; justify-content: flex-end !important; }
+/* прогресс — тонкая зелёная линия по верхнему краю бара (--sd-progress из JS) */
+[data-testid="now-playing-bar"]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  width: 100%;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+[data-testid="now-playing-bar"]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 7;
+  width: calc(var(--sd-progress, 0) * 100%);
+  height: 3px;
+  background: #1ed760;
+  border-radius: 0 2px 2px 0;
+  pointer-events: none;
+}
+
+/* ---------------- v1.94: «Показать все» → зелёная пилюля «Все» ---------------- */
+main a.sd-seeall {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #1ed760 !important;
+  color: #04150b !important;
+  font-size: 0 !important;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none !important;
+}
+main a.sd-seeall span { display: none !important; }
+main a.sd-seeall::after { content: 'Все'; font-size: 12px; font-weight: 800; color: #04150b; }
+
+/* ---------------- v1.94: Любимые треки — мобильные строки ----------------
+   Скрываем #, Альбом, Дата добавления; остаются Название (1fr) и длительность. */
+html.sd-tracks main [data-testid="tracklist-row"] {
+  grid-template-columns: minmax(0, 1fr) 52px !important;
+  gap: 12px !important;
+  height: 58px !important;
+}
+html.sd-tracks main [data-testid="tracklist-row"] > [role="gridcell"]:not([aria-colindex="2"]):not([aria-colindex="5"]) {
+  display: none !important;
+}
+html.sd-tracks main [role="row"]:has(> [role="columnheader"]) {
+  grid-template-columns: minmax(0, 1fr) 52px !important;
+  gap: 12px !important;
+}
+html.sd-tracks main [role="row"] > [role="columnheader"]:not([aria-colindex="2"]):not([aria-colindex="5"]) {
+  display: none !important;
+}
+
 /* ---------------- fullscreen Now Playing (v1.40) ----------------
    Штатный экран «Сейчас играет» (data-npv-root) открывается в правом aside,
    который в мобильном шелле скрыт. Когда JS ставит html.sd-npv-open — показываем
@@ -192,7 +367,8 @@ html.sd-npv-open body div:has(> aside:not([data-testid="now-playing-bar"])) {
 }
 
 /* нижняя навигация теперь видна и в Now Playing/панелях */
-html.sd-npv-open #sd-home-header { display: none !important; }
+html.sd-npv-open #sd-home-header,
+html.sd-npv-open #sd-page-header { display: none !important; }
 html.sd-npv-open main { display: none !important; }
 html.sd-npv-open div:has(> main) { display: none !important; }
 html.sd-npv-open .main-view-container { display: none !important; }
@@ -210,7 +386,8 @@ html.sd-npv-open [data-testid="now-playing-bar"] {
 
 /* экран-заглушка «Spotify временно недоступен»: прячем наши шапку и навигацию */
 html.sd-error #sd-bottom-nav,
-html.sd-error #sd-home-header { display: none !important; }
+html.sd-error #sd-home-header,
+html.sd-error #sd-page-header { display: none !important; }
 
 /* Figma-референс: выбранный чип — зелёный (#1ed760), тёмный текст */
 button[data-encore-id="chip"] span[class*="legacy-chip__inner"] {
@@ -252,7 +429,6 @@ main a:active, main button:active { opacity: .72; }
 [data-testid="now-playing-bar"] a:active { opacity: .65; transform: scale(.92); }
 
 /* адаптивная типографика от ширины окна */
-main h2 { font-size: clamp(17px, 2.3vw, 20px) !important; }
 #sd-home-header .hi { font-size: clamp(19px, 2.6vw, 22px); }
 
 /* инерционный скролл и запрет «прокрутки наружу» */
