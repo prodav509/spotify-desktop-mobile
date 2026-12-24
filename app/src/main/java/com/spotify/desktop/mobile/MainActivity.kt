@@ -84,10 +84,10 @@ class MainActivity : AppCompatActivity() {
         )
 
         /** Сколько ждём сообщение JS-моста, прежде чем считать страницу зависшей. */
-        const val BRIDGE_STALE_MS = 12_000L
+        const val BRIDGE_STALE_MS = 45_000L
 
         /** Не перезагружаем страницу чаще, чем раз в этот интервал. */
-        const val RECOVERY_COOLDOWN_MS = 45_000L
+        const val RECOVERY_COOLDOWN_MS = 180_000L
     }
 
     private lateinit var webView: WebView
@@ -1402,6 +1402,20 @@ class MainActivity : AppCompatActivity() {
                   var navEl = document.getElementById('sd-bottom-nav');
                   if (!navEl) return;
                   var p = location.pathname;
+                  // v2.06: запоминаем последнее место (страница + скролл) для возврата после reload/перезапуска
+                  try {
+                    if (Date.now() >= (window.__sdLocHoldUntil || 0)) {
+                      var sdMainEl = document.querySelector('main');
+                      var sdScEl = sdMainEl && sdMainEl.parentElement ? sdMainEl.parentElement.parentElement : null;
+                      var sdLocU = location.pathname + location.search;
+                      var sdLocY = sdScEl ? Math.round(sdScEl.scrollTop || 0) : 0;
+                      var sdLocKey = sdLocU + '|' + sdLocY;
+                      if (window.__sdLocLast !== sdLocKey) {
+                        window.__sdLocLast = sdLocKey;
+                        localStorage.setItem('sdLastLocV1', JSON.stringify({ u: sdLocU, y: sdLocY, t: Date.now() }));
+                      }
+                    }
+                  } catch (e) {}
                   if (p !== sdLastPath) {
                     sdLastPath = p;
                     sdChipsDone = false;
@@ -1513,6 +1527,38 @@ class MainActivity : AppCompatActivity() {
                   }
                 }
                 setInterval(markActive, 1200);
+                // v2.06: после reload/перезапуска на "/" вернуть на сохранённую страницу; скролл восстановить
+                try {
+                  var sdRlRaw = localStorage.getItem('sdLastLocV1');
+                  if (sdRlRaw) {
+                    var sdRl = JSON.parse(sdRlRaw);
+                    if (sdRl && sdRl.u && (Date.now() - (sdRl.t || 0) < 24 * 3600 * 1000)) {
+                      var sdRlCur = location.pathname + location.search;
+                      if (sdRlCur !== sdRl.u) {
+                        window.__sdLocHoldUntil = Date.now() + 10000;
+                        setTimeout(function () {
+                          try { if ((location.pathname + location.search) !== sdRl.u) location.replace('https://open.spotify.com' + sdRl.u); } catch (e) {}
+                        }, 1400);
+                      } else if (sdRlCur === sdRl.u && sdRl.y > 0) {
+                        window.__sdLocHoldUntil = Date.now() + 15000;
+                        var sdRlTries = 0;
+                        var sdRlTimer = setInterval(function () {
+                          sdRlTries++;
+                          try {
+                            var sdRm = document.querySelector('main');
+                            var sdRs = sdRm && sdRm.parentElement ? sdRm.parentElement.parentElement : null;
+                            if (sdRs && sdRs.scrollHeight > sdRs.clientHeight + sdRl.y) sdRs.scrollTop = sdRl.y;
+                            if (sdRs && Math.abs(sdRs.scrollTop - sdRl.y) < 20) {
+                              clearInterval(sdRlTimer);
+                              window.__sdLocHoldUntil = 0;
+                            }
+                          } catch (e) {}
+                          if (sdRlTries > 30) { clearInterval(sdRlTimer); window.__sdLocHoldUntil = 0; }
+                        }, 500);
+                      }
+                    }
+                  }
+                } catch (e) {}
                 // v1.94: шапка прячется при скролле вниз и возвращается при скролле вверх
                 if (!window.__sdHdrScrollBound) {
                   window.__sdHdrScrollBound = true;
@@ -1727,10 +1773,12 @@ class MainActivity : AppCompatActivity() {
                 var rpB = panel.querySelector('.sd-fig-btn[data-fig="repeat"]');
                 var rpN = document.querySelector('[data-testid="control-button-repeat"]');
                 if (rpB && rpN) {
-                  var rl = rpN.getAttribute('aria-label') || '';
-                  var rOne = /один трек/i.test(rl);
-                  var rAll = !rOne && !/^Не повторять/i.test(rl) && /Повторять/i.test(rl);
-                  rpB.classList.toggle('sd-on', rOne || rAll);
+                  // v2.06: реальные состояния по aria-checked (проверено по цвету/SVG):
+                  // false = выключено, true = повтор всех, mixed = повтор одного трека.
+                  var rc = rpN.getAttribute('aria-checked');
+                  var rOne = rc === 'mixed';
+                  var rOn = rOne || rc === 'true';
+                  rpB.classList.toggle('sd-on', rOn);
                   rpB.classList.toggle('sd-one', rOne);
                   rpB.setAttribute('aria-pressed', (rOne || rAll) ? 'true' : 'false');
                 }
@@ -2088,10 +2136,10 @@ class MainActivity : AppCompatActivity() {
                 if (document.visibilityState !== 'hidden' && playing && durationMs > 0 && positionMs >= durationMs - 400) {
                   var sdNow = Date.now();
                   if (!window.__sdEndStuckAt) window.__sdEndStuckAt = sdNow;
-                  else if (sdNow - window.__sdEndStuckAt > 3500) {
+                  else if (sdNow - window.__sdEndStuckAt > 8000) {
                     var sdLastReload = 0;
                     try { sdLastReload = parseInt(sessionStorage.getItem('sdEndReloadAt') || '0', 10) || 0; } catch (e) {}
-                    if (sdNow - sdLastReload > 15000) {
+                    if (sdNow - sdLastReload > 120000) {
                       window.__sdEndStuckAt = 0;
                       try { sessionStorage.setItem('sdEndReloadAt', String(sdNow)); } catch (e) {}
                       location.reload();
