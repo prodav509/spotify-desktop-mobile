@@ -1442,3 +1442,58 @@ html.sd-home a:has([data-testid="shortcut-image"]) {
   padding: 0 !important;
   overflow: hidden;
 }
+
+/* v2.15: полноэкранный текст песни. Отдельный слой на весь WebView,
+   выше npv и нижней навигации; крупные строки со скроллом. */
+#sd-lyrics-screen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: linear-gradient(180deg, var(--sd-tint, #19382e) 0%, #0d0e11 55%, #09090b 100%) !important;
+  color: #fff !important;
+  font-family: -apple-system, Roboto, "Segoe UI", Arial, sans-serif !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+#sd-lyrics-screen .sd-lfs-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 22px 10px 26px;
+}
+#sd-lyrics-screen .sd-lfs-title { font-size: 22px; font-weight: 800; letter-spacing: .2px; color: #fff; }
+#sd-lyrics-screen .sd-lfs-close {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: rgba(255, 255, 255, .12);
+  color: #fff;
+  font-size: 24px;
+  line-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#sd-lyrics-screen .sd-lfs-close:active { background: rgba(255, 255, 255, .22); }
+#sd-lyrics-screen .sd-lfs-body {
+  flex: 1 1 auto;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 6px 26px 150px;
+  box-sizing: border-box;
+}
+#sd-lyrics-screen .sd-lfs-line {
+  margin: 0 !important;
+  padding: 12px 0 !important;
+  font-size: 30px !important;
+  line-height: 1.4 !important;
+  font-weight: 700 !important;
+  color: #e6e6e6 !important;
+  overflow-wrap: anywhere;
+}

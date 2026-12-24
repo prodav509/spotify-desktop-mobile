@@ -448,10 +448,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (css.isBlank()) return
-        val js = "(function(){var s=document.getElementById('spotify-desktop-custom-css');" +
-            "if(!s){s=document.createElement('style');s.id='spotify-desktop-custom-css';" +
-            "(document.head||document.documentElement).appendChild(s);}" +
-            "s.textContent=" + JSONObject.quote(css) + ";})()"
+        // v2.15: если document-start уже вставил style, не перезаписываем textContent
+        // (это заново собирало таблицу стилей на каждом onPageFinished). Если ранний
+        // скрипт не сработал — обычная вставка; на commit documentElement/head может
+        // быть ещё null, поэтому повторяем попытку на readystatechange/DOMContentLoaded/load.
+        val js = "(function(){try{if(window.__sdEnsureCustomCss&&window.__sdEnsureCustomCss())return;}catch(e){}" +
+            "var css=" + JSONObject.quote(css) + ",id='spotify-desktop-custom-css';" +
+            "function a(){try{var r=document.head||document.documentElement;if(!r)return false;" +
+            "var s=document.getElementById(id);" +
+            "if(!s){s=document.createElement('style');s.id=id;s.textContent=css;r.appendChild(s);}" +
+            "else if(s.textContent!==css){s.textContent=css;}" +
+            "return true;}catch(e){return false;}}" +
+            "if(!a()){document.addEventListener('DOMContentLoaded',a);document.addEventListener('readystatechange',a);window.addEventListener('load',a);}" +
+            "})()"
         webView.evaluateJavascript(js, null)
     }
 
@@ -551,12 +560,48 @@ class MainActivity : AppCompatActivity() {
      * - navigator.platform / maxTouchPoints / userAgentData, чтобы JS видел Windows Chrome;
      * - монитор состояния плеера, шлющий его в native через window.SpotifyDesktop.postMessage.
      */
-    /** v1.88: ранний <style> с custom.css в document-start — без FOUC и лишнего reflow. */
+    /**
+     * v2.15: ранний <style> в document-start. В WebView скрипт выполняется, когда
+     * documentElement уже создан, но head ещё нет, поэтому style кладётся в
+     * documentElement — ДО первых стилей Spotify. Если корня ещё нет, ждём его
+     * через MutationObserver + readystatechange/DOMContentLoaded (один
+     * DOMContentLoaded на тяжёлой SPA может наступить через секунды после первой
+     * отрисовки). Сторож переустанавливает style, если страница его удалит.
+     */
     private fun earlyCssScript(): String {
         return try {
             val css = assets.open("custom.css").bufferedReader().use { it.readText() }
             if (css.isBlank()) return ""
-            "(function(){function a(){try{var r=document.head||document.documentElement;if(!r)return false;var s=document.getElementById('spotify-desktop-custom-css');if(!s){s=document.createElement('style');s.id='spotify-desktop-custom-css';s.textContent=" + JSONObject.quote(css) + ";r.appendChild(s);}return true;}catch(e){return false;}}if(!a())document.addEventListener('DOMContentLoaded',a);})();"
+            "(function(){" +
+                "var css=" + JSONObject.quote(css) + ",id='spotify-desktop-custom-css',mo=null,watchedHead=null;" +
+                "function root(){return document.head||document.documentElement;}" +
+                "function attached(){var e=document.getElementById(id);return !!(e&&e.isConnected);}" +
+                "function ensure(){try{" +
+                    "var r=root();if(!r)return false;" +
+                    "var s=document.getElementById(id);" +
+                    "if(!s){s=document.createElement('style');s.id=id;s.textContent=css;}" +
+                    "else if(s.textContent!==css){s.textContent=css;}" +
+                    "if(!s.parentNode)r.appendChild(s);" +
+                    "return true;" +
+                "}catch(e){return false;}}" +
+                "function watch(){try{" +
+                    "if(mo)mo.disconnect();" +
+                    "watchedHead=document.head||null;" +
+                    "mo=new MutationObserver(function(){" +
+                        "try{if((document.head||null)!==watchedHead)watch();if(!attached())ensure();}catch(e){}" +
+                    "});" +
+                    "if(document.documentElement)mo.observe(document.documentElement,{childList:true});" +
+                    "if(document.head)mo.observe(document.head,{childList:true});" +
+                "}catch(e){}}" +
+                "function attempt(){if(!ensure())return false;if(!mo)watch();return true;}" +
+                "window.__sdEnsureCustomCss=attempt;" +
+                "if(!attempt()){" +
+                    "try{var om=new MutationObserver(function(){if(attempt())om.disconnect();});om.observe(document,{childList:true,subtree:true});}catch(e){}" +
+                    "document.addEventListener('DOMContentLoaded',attempt);" +
+                "}" +
+                "document.addEventListener('readystatechange',attempt);" +
+                "window.addEventListener('load',attempt);" +
+            "})();"
         } catch (t: Throwable) {
             ""
         }
@@ -780,6 +825,13 @@ class MainActivity : AppCompatActivity() {
                         applyIdentity(needDesktop)
                     }
                 }
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                // v2.15: самый ранний нативный хук после commit. Если document-start
+                // не отработал (старый WebView/гонка), успеваем вставить CSS до onPageFinished.
+                if (url != null && Uri.parse(url).host == "open.spotify.com") injectCustomCss()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -1254,6 +1306,9 @@ class MainActivity : AppCompatActivity() {
                     if (np === sdHistPath) return;
                     var prev = sdHistPath;
                     sdHistPath = np;
+                    // v2.15: SPA-переход (pushState/replaceState/popstate) — сразу меняем
+                    // html.sd-home/sd-search/sd-tracks и шапку, не ждём тика 1200 мс.
+                    try { markActive(); } catch (e) {}
                     if (prev === '/' && np !== '/') sdCaptureHomeSnap(true);
                     if (np === '/' && prev !== '/') sdShowHomeSnap(true);
                     if (prev === '/collection/tracks' && np !== '/collection/tracks') sdCaptureLibSnap(true);
@@ -1287,14 +1342,16 @@ class MainActivity : AppCompatActivity() {
                 if (window.visualViewport) window.visualViewport.addEventListener('resize', place);
                 nav.setAttribute('role', 'navigation');
                 nav.setAttribute('aria-label', 'Основные разделы');
+                // v2.15: сразу применяем маршрут (sd-home/sd-search/sd-tracks + шапка),
+                // не дожидаясь первого тика setInterval(markActive, 1200).
+                try { markActive(); } catch (e) {}
               }
+              var sdLastPath = null;
               build();
               if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build);
               setTimeout(build, 1500);
               setTimeout(build, 5000);
-                var sdLastPath = null;
                 function markActive() {
-                  if (document.visibilityState === 'hidden') return;
                   var navEl = document.getElementById('sd-bottom-nav');
                   if (!navEl) return;
                   var p = location.pathname;
@@ -1374,6 +1431,9 @@ class MainActivity : AppCompatActivity() {
                     var avEl2 = phdr.querySelector('.av');
                     if (avEl2 && avEl2.textContent !== ini2) avEl2.textContent = ini2;
                   } else if (phdr) { phdr.remove(); }
+                  // v2.15: маршрутные классы и шапка применяются сразу, даже если
+                  // вкладка ещё скрыта; тяжёлые кнопки/back-float — только видимой.
+                  if (document.visibilityState === 'hidden') return;
                   // ⋯ в шапках → нативное меню (Обновить / Фон)
                   var mores = document.querySelectorAll('#sd-home-header .more, #sd-page-header .more');
                   for (var mi = 0; mi < mores.length; mi++) {
@@ -1397,6 +1457,7 @@ class MainActivity : AppCompatActivity() {
                       sdBackFloat.textContent = '‹';
                       (document.documentElement || document.body).appendChild(sdBackFloat);
                       sdBackFloat.addEventListener('click', function () {
+                        if (document.getElementById('sd-lyrics-screen')) { if (window.__sdLfsClose) window.__sdLfsClose(); return; }
                         if (document.documentElement.classList.contains('sd-npv-open')) {
                           var vb = document.querySelectorAll('button[aria-label]');
                           for (var vi = 0; vi < vb.length; vi++) {
@@ -1417,6 +1478,8 @@ class MainActivity : AppCompatActivity() {
                   }
                 }
                 setInterval(markActive, 1200);
+                // v2.15: не ждём первого тика 1200 мс на старте/перезагрузке.
+                try { markActive(); } catch (e) {}
                 // v2.06: после reload/перезапуска на "/" вернуть на сохранённую страницу; скролл восстановить
                 try {
                   var sdRlRaw = localStorage.getItem('sdLastLocV1');
@@ -1593,18 +1656,17 @@ class MainActivity : AppCompatActivity() {
                   if (btn) {
                     var figCmd = btn.getAttribute('data-fig');
                     if (figCmd === 'lyrics') {
+                      // v2.15: «Текст песни» показывает небольшой блок под контролами
+                      // (предпросмотр). Кнопка «Развернуть» внутри него → полноэкранный режим.
                       var lyOnNow = document.documentElement.classList.toggle('sd-fig-lyrics-on');
                       btn.setAttribute('aria-pressed', String(lyOnNow));
                       if (lyOnNow) {
+                        if (sdLfsOverlay) sdLfsClose();
                         setTimeout(function () {
                           var lyb = document.querySelector('.sd-fig-lyrics-block');
                           if (!lyb) return;
-                          var lybs = lyb.querySelectorAll('button');
-                          for (var lybi = 0; lybi < lybs.length; lybi++) {
-                            if ((lybs[lybi].textContent || '').trim() === 'Развернуть' && lybs[lybi].offsetParent) { lybs[lybi].click(); break; }
-                          }
-                          setTimeout(function () { try { lyb.scrollIntoView({ block: 'start' }); } catch (e) {} }, 250);
-                        }, 150);
+                          try { lyb.scrollIntoView({ block: 'start' }); } catch (e) {}
+                        }, 200);
                       }
                       return;
                     }
@@ -1887,6 +1949,7 @@ class MainActivity : AppCompatActivity() {
                 } else if (wasOpen) {
                   html.classList.remove('sd-npv-open');
                   html.classList.remove('sd-fig-lyrics-on');
+                  if (typeof sdLfsClose === 'function') sdLfsClose();
                   var lyricsButton = document.querySelector('.sd-fig-lyrics-btn');
                   if (lyricsButton) lyricsButton.setAttribute('aria-pressed', 'false');
                   var sdBf = document.getElementById('sd-back-float');
@@ -1896,7 +1959,60 @@ class MainActivity : AppCompatActivity() {
                 }
                 wasOpen = open;
               }
-               window.__sdNpvUpdate = function () { npvTick = 3; npvUpdate(); };
+              // v2.15: полноэкранный текст песни. Отдельный слой вне зоомнутого npv:
+              // крупный заголовок, ✕ и строки [data-testid="lyrics-line"] со скроллом.
+              var sdLfsOverlay = null;
+              function sdLfsClose() {
+                if (sdLfsOverlay && sdLfsOverlay.parentNode) sdLfsOverlay.parentNode.removeChild(sdLfsOverlay);
+                sdLfsOverlay = null;
+                document.documentElement.classList.remove('sd-lyrics-screen-open');
+              }
+              function sdLfsOpen() {
+                if (sdLfsOverlay) return true;
+                var lines = [];
+                var els = document.querySelectorAll('[data-testid="lyrics-line"]');
+                for (var i = 0; i < els.length; i++) {
+                  var t = (els[i].textContent || '').trim();
+                  if (!t) continue;
+                  if (lines.length && lines[lines.length - 1] === t) continue;
+                  lines.push(t);
+                }
+                if (!lines.length) return false;
+                var ov = document.createElement('div');
+                ov.id = 'sd-lyrics-screen';
+                var head = document.createElement('div'); head.className = 'sd-lfs-head';
+                var title = document.createElement('div'); title.className = 'sd-lfs-title'; title.textContent = 'Текст песни';
+                var close = document.createElement('button'); close.type = 'button'; close.className = 'sd-lfs-close';
+                close.setAttribute('aria-label', 'Закрыть текст песни'); close.textContent = '✕';
+                close.addEventListener('click', function (ev) { ev.stopPropagation(); sdLfsClose(); });
+                head.appendChild(title); head.appendChild(close);
+                var body = document.createElement('div'); body.className = 'sd-lfs-body';
+                for (var li = 0; li < lines.length; li++) {
+                  var p = document.createElement('p'); p.className = 'sd-lfs-line'; p.textContent = lines[li]; body.appendChild(p);
+                }
+                ov.appendChild(head); ov.appendChild(body);
+                (document.documentElement || document.body).appendChild(ov);
+                sdLfsOverlay = ov;
+                document.documentElement.classList.add('sd-lyrics-screen-open');
+                return true;
+              }
+              window.__sdLfsClose = sdLfsClose;
+              window.__sdLfsOpen = sdLfsOpen;
+              window.__sdLfsIsOpen = function () { return !!sdLfsOverlay; };
+              // Кнопка «Развернуть» в небольшом блоке текста открывает полноэкранный overlay.
+              // Сначала даём Spotify раскрыть полный текст, затем читаем все lyrics-line.
+              document.addEventListener('click', function (ev) {
+                var lyExp = ev.target && ev.target.closest ? ev.target.closest('.sd-fig-lyrics-block button') : null;
+                if (!lyExp) return;
+                if ((lyExp.textContent || '').trim() !== 'Развернуть') return;
+                var lfsTry = 0;
+                var lfsTm = setInterval(function () {
+                  lfsTry++;
+                  if (sdLfsOpen()) { clearInterval(lfsTm); }
+                  else if (lfsTry > 10) { clearInterval(lfsTm); }
+                }, 200);
+              });
+              window.__sdNpvUpdate = function () { npvTick = 3; npvUpdate(); };
                setInterval(npvUpdate, 1200);
               window.addEventListener('resize', npvUpdate);
               if (window.visualViewport) window.visualViewport.addEventListener('resize', npvUpdate);

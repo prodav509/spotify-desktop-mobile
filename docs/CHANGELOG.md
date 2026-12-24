@@ -9,6 +9,13 @@
 - Проверено: прямой `.click()` по этой кнопке сворачивает экран (npv=false, реклама исчезла). Фикс: убрана проверка offsetParent в обработчике.
 - Тест на v2.14: npv открывается; клик по #sd-back-float → npv=false.
 - versionName 2.14, versionCode 115.
+## 2.15 — полноэкранный текст по «Развернуть» + мгновенные стили (FOUC fix)
+
+- Lyrics: по «Текст песни» показывается небольшой блок под контролами (предпросмотр, h≈734, top≈763). Кнопка «Развернуть» внутри блока (перехват document click, сначала даём Spotify раскрыть полный текст) открывает собственный полноэкранный overlay #sd-lyrics-screen: 800×1668, z-index 2147483647, 50 строк 30px, скролл; закрытие ✕ и «⌄» (через window.__sdLfsClose, т.к. markActive в другом IIFE — была ReferenceError при локальной переменной).
+- Проверено: клик «Текст песни» → on=true, overlay=false, block h734, «Развернуть» есть; клик «Развернуть» → overlay=true, 50 строк; ✕/«⌄» → overlay=false, npv=true.
+- FOUC (задача субагенту fouc-fixer): причина — ключевые правила гейтятся классами sd-home/sd-search/sd-tracks и шапками, которые ставились только в markActive по setInterval 1.2с и не вызывались на SPA-переходах → до ~1.2с десктопный layout. Фикс: markActive() в build() и после setInterval, вызов в sdOnHistChange (1–2мс), visibility-guard после классов; onPageCommitVisible fallback; идемпотентный injectCustomCss; earlyCssScript устойчив (MutationObserver/readystatechange, переустановка style), window.__sdEnsureCustomCss.
+- Тесты субагента: node --check OK (157КБ combined), Playwright: первый rAF style=287 правил, sd-home/шапка true (29мс vs 1241мс), SPA 1–2мс vs 811мс, mobile-shell PASS.
+- versionName 2.15, versionCode 116.
 ## docs — свежие скриншоты v2.13 и обновлённый README
 
 - Пересняты все скриншоты на актуальном дизайне (тема «Своя», акцент #D658C1): home, now-playing, search (с полем «Kikuo» и подсказками), library; добавлен palette.jpg («Свои цвета»), обновлён media-art.jpg (только виджет медиа‑плеера).

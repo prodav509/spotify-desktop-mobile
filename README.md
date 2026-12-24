@@ -5,13 +5,13 @@
 **Неофициальная оболочка-«мод» для open.spotify.com: веб-плеер живёт в Android WebView, но выглядит и работает как настоящее мобильное приложение.**
 Без рекламного мусора в интерфейсе, с настоящим Now Playing, очередью и устройствами — и с переходами, которые занимают **40–136 мс вместо секунд**.
 
-![Version](https://img.shields.io/badge/version-2.14%20(vc%20115)-1ed760?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-2.15%20(vc%20116)-1ed760?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-WebView-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Author](https://img.shields.io/badge/author-Koshmarjk-ff69b4?style=for-the-badge)
 ![License](https://img.shields.io/badge/license-KANC%20v1.0-111111?style=for-the-badge)
 
-> 🆕 **v2.14 (vc 115):** новый крупный **Now Playing** в стиле Figma с синхронным ♥ и полноэкранным Lyrics, **6 палитр + свои цвета HEX/RGB**, большой мини‑плеер, увеличенные списки и запуск без авто‑перезагрузок.
+> 🆕 **v2.15 (vc 116):** новый крупный **Now Playing** в стиле Figma с синхронным ♥ и полноэкранным Lyrics, **6 палитр + свои цвета HEX/RGB**, большой мини‑плеер, увеличенные списки и запуск без авто‑перезагрузок.
 
 > 💚 **Автор: [Koshmarjk](https://github.com/Koshmarjk)** · [Issues](https://github.com/Koshmarjk/spotify-desktop-mobile/issues) · [Releases](https://github.com/Koshmarjk/spotify-desktop-mobile/releases)
 
@@ -92,7 +92,7 @@
 - 🎵 **Now Playing в стиле Figma**: большая обложка, «Сейчас играет», название/исполнитель по центру, таймкоды, крупные кнопки.
 - 💚 **♥ синхронизировано с «Любимыми треками»**: у лайкнутого трека сердечко сразу зелёное — состояние читается из меню Spotify при открытии/смене трека.
 - 🔁 **Индикация shuffle / repeat**: активные кнопки подсвечиваются акцентом, у repeat‑one бейдж «1»; состояние repeat берётся из `aria-checked` Spotify.
-- 📜 **Текст песни**: «Текст песни» раскрывает полный текст (авто‑«Развернуть»), прокручивает к нему и показывает блок **под** контролами; кредиты скрываются.
+- 📜 **Текст песни**: «Текст песни» показывает небольшой блок под контролами; кнопка **«Развернуть»** в нём открывает **полноэкранный** режим — крупные 30px‑строки, скролл, закрытие ✕ или «⌄».
 - 🎨 **6 палитр + свои цвета**: Классика / Океан / Ирис / Малина / Янтарь / Графит + HEX/RGB‑редактор «Свои цвета» (см. выше).
 - ▶️ **Крупные списки и карточки**: zoom 1.7 для треклистов (строки 95px, play 44px), подписи карточек 24px, чипы 24px, поиск 28px, подсказки 25px.
 - 🎚 **Мини‑плеер**: обложка, название, индикатор воспроизведения, крупная цветная play, шкала на всю ширину и перемотка по ней.
@@ -102,7 +102,7 @@
 - 🔇 **Рекламный режим**: на время рекламы звук полностью выключается штатной кнопкой mute; после рекламы возвращается (если ты сам не был в mute).
 - 🛠 **Надёжное восстановление после 504**: один авто‑переход `/` → `/search` за сессию; дальше оверлей «Spotify не отвечает» с кнопками **«Повторить»** и **«Открыть поиск»**. Без фоновых авто‑перезагрузок по таймеру.
 - 📍 **Возврат на место**: запоминается последний внутренний маршрут (и скролл) и один раз восстанавливается при запуске через `history.replaceState` (без reload).
-- 🔁 **Без циклов перезагрузок**: bridge‑watchdog только запрашивает состояние у плеера; зависший таймер трека больше не вызывает `reload`.
+- 🔁 **Без циклов перезагрузок**: bridge‑watchdog только запрашивает состояние у плеера; зависший таймер трека больше не вызывает eload.\n- ⚡ **Мгновенные стили без FOUC**: маршрутные классы sd-home/sd-search/sd-tracks и шапка выставляются уже в document-start и сразу на SPA‑переходах; ранний CSS самовосстанавливается при удалении.
 - 📴 **Офлайн-баннер** «Нет сети» — с проверкой реальным `fetch` (не врёт при VPN).
 - 🎧 **Медиа-кнопки/уведомление**, команды `MEDIA_COMMAND`, интеграция с Samsung Routines.
 - 🤏 **Тактильность**: `:active`-анимации, `touch-action: manipulation`, transition для вкладок, чипов, карточек.
@@ -117,18 +117,18 @@
 
 ## 📦 Установка
 
-1. Скачай APK из **[Releases →](https://github.com/Koshmarjk/spotify-desktop-mobile/releases/latest)** (файл `spotify-desktop-mobile-v2.14.apk`).
+1. Скачай APK из **[Releases →](https://github.com/Koshmarjk/spotify-desktop-mobile/releases/latest)** (файл `spotify-desktop-mobile-v2.15.apk`).
 2. На телефоне разреши установку из неизвестных источников и установи APK.
 3. Или через ADB:
 
 ```bash
-adb install -r spotify-desktop-mobile-v2.14.apk
+adb install -r spotify-desktop-mobile-v2.15.apk
 ```
 
 - **Android 8.0+** (minSdk 26), package: `com.spotify.desktop.mobile`
 - Размер APK ~5.8 МБ, debug-подпись (ставится вручную).
 - Нужен обычный аккаунт Spotify (Free). В некоторых регионах может понадобиться VPN (как и для веб-плеера).
-- В `app/build.gradle` версия `2.14` (`versionCode 115`).
+- В `app/build.gradle` версия `2.15` (`versionCode 116`).
 
 ---
 
