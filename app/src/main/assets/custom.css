@@ -1,0 +1,272 @@
+/*
+ * Spotify Desktop Mobile — unofficial Android shell for open.spotify.com
+ * Copyright (c) 2026 Koshmarjk. All rights reserved.
+ * Author: Koshmarjk — https://github.com/Koshmarjk
+ * Original: https://github.com/Koshmarjk/spotify-desktop-mobile
+ * Licensed under KANC v1.0 (see LICENSE / NOTICE). Removing this notice is prohibited.
+ */
+
+/*
+ * Spotify Desktop Mobile — custom CSS (injected after load).
+ * v1.37: mobile redesign (Figma "Spotify Music App" reference):
+ *   - no desktop sidebars, single centered phone-width column
+ *   - injected bottom tab bar (Главная / Поиск / Медиатека) — see desktopDocumentStartScript
+ *   - rounded tiles, large now-playing bar, dark gradient background
+ */
+
+/* v1.73: убран zoom:1.1 — он растягивал layout до 880 при visualViewport 800
+   (шапка/nav шире экрана, горизонтальный ползунок). Теперь всё по ширине экрана. */
+html { overflow-x: hidden !important; }
+
+/* declutter desktop header: install promo, bell, friend activity */
+[data-testid="global-nav-bar"] a[href="/download"] { display: none !important; }
+[data-testid="whats-new-feed-button"],
+[data-testid="friend-activity-button"] { display: none !important; }
+
+/* hide visible scrollbars and drag handles (phone style) */
+::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
+[data-testid="LayoutResizer__resize-bar"] { display: none !important; }
+
+/* rounded artwork tiles */
+[data-testid="card-image"],
+[data-testid="shortcut-image"],
+[data-testid="video-card-image"] { border-radius: 12px !important; }
+
+/* home shortcuts (как в Figma-референсе): 2 колонки × 3 ряда = 6 плиток, ниже чипов */
+div:has(> div > div > a [data-testid="shortcut-image"]) {
+  grid-template-columns: 1fr 1fr !important;
+  margin-top: 42px !important;
+}
+div:has(> div > div > a [data-testid="shortcut-image"]) > :nth-child(n+7) {
+  display: none !important;
+}
+/* названия плиток — в одну строку, длинные аккуратно с «…» */
+div:has(> div > div > a [data-testid="shortcut-image"]) p {
+  font-size: 11px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 97px !important;
+}
+
+/* ---------------- mobile shell (v1.37) ---------------- */
+
+/* keep the 3 named grid columns but collapse side rails to zero */
+div:has(> div > .main-view-container) {
+  grid-template-columns: 0px minmax(0, 1fr) 0px !important;
+  /* место под нижнюю навигацию, чтобы now-playing bar поднялся выше неё */
+  padding-bottom: 100px !important;
+  box-sizing: border-box !important;
+}
+
+/* sidebars hidden: mobile app has no left rail / right panel */
+nav { display: none !important; }
+/* ВАЖНО: скрываем и обёртку левой колонки — иначе её чёрный фон (79px, z=4)
+   перекрывает левый край контента на широкой ширине. */
+div:has(> nav) { display: none !important; }
+div:has(> aside:not([data-testid="now-playing-bar"])) { display: none !important; }
+
+/* centered phone-width feed */
+main {
+  width: 100% !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+/* заголовки секций: 24px обрезались («Слушаем…») — 20px влезают целиком */
+main h2 { font-size: 20px !important; }
+
+/* ---------------- Home header (v1.44): приветствие + аватар ---------------- */
+html.sd-home [data-testid="global-nav-bar"] { display: none !important; }
+html.sd-home main { padding-top: 84px !important; }
+#sd-home-header {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  box-sizing: border-box;
+  z-index: 500;
+  pointer-events: none;
+  background: linear-gradient(180deg, #161616 0%, #0d0d0d 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+#sd-home-header .hi { font-size: 22px; font-weight: 800; color: #fff; letter-spacing: -0.3px; }
+#sd-home-header .av {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #1ed760, #0d6b32);
+  color: #04150b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 16px;
+}
+
+/* dark ambient background behind the phone column */
+body {
+  background:
+    radial-gradient(120% 55% at 50% 0%, #113d2c 0%, #07150f 42%, #000000 85%) !important;
+  /* v1.75: без background-attachment:fixed — не перерисовывать градиент на каждый скролл */
+}
+
+/* bottom tab bar (injected by desktopDocumentStartScript) */
+#sd-bottom-nav {
+  position: fixed;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  height: 64px;
+  z-index: 2147483646;
+  display: flex;
+  align-items: stretch;
+  background: linear-gradient(180deg, #0b0b0b 0%, #000 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.45);
+  font-family: inherit;
+}
+#sd-bottom-nav button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 0;
+  background: none;
+  color: #8f8f8f;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#sd-bottom-nav button.active { color: #ffffff; }
+#sd-bottom-nav svg { width: 24px; height: 24px; display: block; }
+
+/* floating rounded now-playing bar + bigger controls */
+[data-testid="now-playing-bar"] {
+  zoom: 1.25 !important;
+  border-radius: 18px !important;
+  overflow: hidden !important;
+}
+
+/* ---------------- fullscreen Now Playing (v1.40) ----------------
+   Штатный экран «Сейчас играет» (data-npv-root) открывается в правом aside,
+   который в мобильном шелле скрыт. Когда JS ставит html.sd-npv-open — показываем
+   его fixed на весь visualViewport, прячем main-колонку. Узел НЕ переносим,
+   поэтому React-события (кнопки play/next/close и т.д.) продолжают работать. */
+
+html.sd-npv-open div:has([data-npv-root="true"]) {
+  overflow: visible !important;
+  /* 100, не max: иначе правый столбец (он в DOM позже) перекрывает now-playing bar */
+  z-index: 100 !important;
+}
+
+/* обобщено: любая правая панель (Now Playing, Очередь, Устройства …) */
+.sd-panel-anc { overflow: visible !important; z-index: 100 !important; }
+html.sd-npv-open aside:not([data-testid="now-playing-bar"]) {
+  width: 100% !important;
+  max-width: none !important;
+  flex: 1 1 100% !important;
+}
+html.sd-npv-open body div:has(> aside:not([data-testid="now-playing-bar"])) {
+  display: flex !important;
+  position: fixed !important;
+  left: var(--sd-npv-l, 0px) !important;
+  top: var(--sd-npv-t, 0px) !important;
+  width: var(--sd-npv-w, 727px) !important;
+  height: var(--sd-npv-h, 1444px) !important;
+  z-index: 2147483647 !important;
+  background: #000 !important;
+}
+
+/* нижняя навигация теперь видна и в Now Playing/панелях */
+html.sd-npv-open #sd-home-header { display: none !important; }
+html.sd-npv-open main { display: none !important; }
+html.sd-npv-open div:has(> main) { display: none !important; }
+html.sd-npv-open .main-view-container { display: none !important; }
+html.sd-npv-open .BPRPH_jrStQIw2m2qfDl { display: none !important; }
+
+/* плеер-бар остаётся поверх полноэкранного npv (z 200 > 100) — управление доступно */
+html.sd-npv-open div:has(> [data-testid="now-playing-bar"]) { z-index: 200 !important; }
+html.sd-npv-open [data-testid="now-playing-bar"] {
+  position: relative !important;
+  z-index: 200 !important;
+}
+
+/* nav поверх полноэкранного npv (у оверлея z-index max) */
+#sd-bottom-nav { z-index: 2147483647 !important; }
+
+/* экран-заглушка «Spotify временно недоступен»: прячем наши шапку и навигацию */
+html.sd-error #sd-bottom-nav,
+html.sd-error #sd-home-header { display: none !important; }
+
+/* Figma-референс: выбранный чип — зелёный (#1ed760), тёмный текст */
+button[data-encore-id="chip"] span[class*="legacy-chip__inner"] {
+  border-radius: 999px !important;
+}
+button[data-encore-id="chip"][aria-checked="true"] span[class*="legacy-chip__inner"] {
+  background-color: #1ed760 !important;
+  color: #04150b !important;
+}
+
+/* ---------------- отзывчивость / тактильность (v1.72) ---------------- */
+/* v1.75: scroll-behavior:auto — без smooth-скролла (меньше работы композитору) */
+button, a, [role="button"] { touch-action: manipulation; }
+
+#sd-bottom-nav button {
+  -webkit-user-select: none;
+  user-select: none;
+  transition: color .18s ease, transform .12s ease, opacity .12s ease;
+}
+#sd-bottom-nav button:active { transform: scale(.88); opacity: .75; }
+/* v1.75: убран drop-shadow filter у активной иконки (дорогой filter) */
+
+button[data-encore-id="chip"] {
+  transition: transform .12s ease, opacity .12s ease;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button[data-encore-id="chip"]:active { transform: scale(.94); opacity: .85; }
+button[data-encore-id="chip"] span[class*="legacy-chip__inner"] {
+  transition: background-color .18s ease, color .18s ease;
+}
+
+/* карточки/плитки: лёгкий отклик на нажатие */
+main a, main button { transition: opacity .12s ease; }
+main a:active, main button:active { opacity: .72; }
+[data-testid="now-playing-bar"] button,
+[data-testid="now-playing-bar"] a { transition: opacity .12s ease, transform .1s ease; }
+[data-testid="now-playing-bar"] button:active,
+[data-testid="now-playing-bar"] a:active { opacity: .65; transform: scale(.92); }
+
+/* адаптивная типографика от ширины окна */
+main h2 { font-size: clamp(17px, 2.3vw, 20px) !important; }
+#sd-home-header .hi { font-size: clamp(19px, 2.6vw, 22px); }
+
+/* инерционный скролл и запрет «прокрутки наружу» */
+.main-view-container, main, [data-testid="carousel-scroller"] {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+/* v1.76: полки Главной вне экрана не верстаем/не рисуем до прокрутки */
+main section[data-testid="component-shelf"] {
+  content-visibility: auto !important;
+  contain-intrinsic-size: auto 300px;
+}
