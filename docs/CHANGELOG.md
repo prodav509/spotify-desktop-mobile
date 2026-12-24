@@ -1,7 +1,13 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.03.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.04.
 
+## 2.04 — Lyrics появляются снизу, под контролами
+
+- Причина: lyrics-блок в DOM стоит перед панелью, поэтому при показе оказывался между названием и прогрессом.
+- Фикс: `.sd-fig-info` → display:flex/flex-direction:column; order: `.sd-fig-title` 1, `.sd-fig-panel` 2, `.sd-fig-lyrics-block` 3.
+- Проверено на テレパシ: при lyrics-on blockTop=1048 > panelBottom=999, order=3, info display=flex, blockH=603; скролл к тексту.
+- versionName 2.04, versionCode 105.
 ## 2.03 — центр названия, синхронизация ♥, Lyrics, индикация shuffle/repeat, play в списке, крупнее UI
 
 - Название и исполнитель в Now Playing — по центру (flex column align center, padding 56 по бокам).

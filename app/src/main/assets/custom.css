@@ -497,7 +497,13 @@ html.sd-npv-open .sd-fig-info {
   width: 615px !important;
   margin-left: auto !important;
   margin-right: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
 }
+/* v2.04: lyrics должны появляться СНИЗУ (после прогресса и контролов), а не над ними */
+html.sd-npv-open .sd-fig-title { order: 1 !important; }
+html.sd-npv-open .sd-fig-panel { order: 2 !important; }
+html.sd-npv-open .sd-fig-lyrics-block { order: 3 !important; }
 
 /* ---------------- v1.98: контролы и прогресс внутри Figma-карточки ---------------- */
 html.sd-npv-open [data-testid="now-playing-bar"] { visibility: hidden !important; }
