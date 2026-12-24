@@ -1361,6 +1361,11 @@ class MainActivity : AppCompatActivity() {
                   var vp = window.visualViewport;
                   var height = vp ? vp.height : window.innerHeight;
                   if (height > 0) document.documentElement.style.setProperty('--sd-view', height + 'px');
+                  if (document.documentElement.classList.contains('sd-npv-open')) {
+                    var width = vp ? vp.width : window.innerWidth;
+                    if (width > 0) document.documentElement.style.setProperty('--sd-npv-w', width + 'px');
+                    if (height > 0) document.documentElement.style.setProperty('--sd-npv-h', height + 'px');
+                  }
                 }
                 place();
                 window.addEventListener('resize', place);
@@ -1400,14 +1405,18 @@ class MainActivity : AppCompatActivity() {
                   var cur = p.indexOf('/search') === 0 ? 'search' : (p === '/' ? 'home' : 'library');
                   var btns = navEl.querySelectorAll('button[data-nav]');
                   for (var j = 0; j < btns.length; j++) {
-                    if (btns[j].getAttribute('data-nav') === cur) btns[j].classList.add('active');
-                    else btns[j].classList.remove('active');
+                    var active = btns[j].getAttribute('data-nav') === cur;
+                    btns[j].classList.toggle('active', active);
+                    if (active) btns[j].setAttribute('aria-current', 'page');
+                    else btns[j].removeAttribute('aria-current');
                   }
                   // --- v1.94: мобильные шапки (Главная / внутренние страницы) ---
                   var root = document.documentElement;
                   var isHome = p === '/';
                   var isSearch = p.indexOf('/search') === 0;
-                  var isTracks = p === '/collection/tracks';
+                  var isTracks = isSearch || p.indexOf('/collection') === 0 ||
+                    p.indexOf('/playlist/') === 0 || p.indexOf('/album/') === 0 ||
+                    p.indexOf('/artist/') === 0;
                   root.classList.toggle('sd-home', isHome);
                   root.classList.toggle('sd-search', isSearch);
                   root.classList.toggle('sd-tracks', isTracks);
@@ -1464,7 +1473,7 @@ class MainActivity : AppCompatActivity() {
                   var sdBackFloat = document.getElementById('sd-back-float');
                   var sdPageHdrExists = !!document.getElementById('sd-page-header');
                   var sdNpvNow = document.documentElement.classList.contains('sd-npv-open');
-                  if (!sdPageHdrExists || sdNpvNow) {
+                  if ((!sdPageHdrExists && !isSearch) || sdNpvNow) {
                     if (!sdBackFloat) {
                       sdBackFloat = document.createElement('button');
                       sdBackFloat.id = 'sd-back-float';
@@ -1641,7 +1650,7 @@ class MainActivity : AppCompatActivity() {
                   '</div>' +
                   '<div class="sd-fig-bottom">' +
                   '<button class="sd-fig-mini" data-fig="devices" aria-label="Устройства">' + sdFigSvg(SD_FIG_PATHS.devices) + '</button>' +
-                  '<button class="sd-fig-mini sd-fig-lyrics-btn" data-fig="lyrics" aria-label="Текст песни">' + sdFigSvg(SD_FIG_PATHS.chevronDown) + '<span>Lyrics</span></button>' +
+                  '<button class="sd-fig-mini sd-fig-lyrics-btn" data-fig="lyrics" aria-label="Текст песни">' + sdFigSvg(SD_FIG_PATHS.chevronDown) + '<span>Текст песни</span></button>' +
                   '<button class="sd-fig-mini" data-fig="share" aria-label="Поделиться">' + sdFigSvg(SD_FIG_PATHS.share) + '</button>' +
                   '</div>';
                 panel.addEventListener('click', function (e) {
@@ -1650,6 +1659,7 @@ class MainActivity : AppCompatActivity() {
                     var figCmd = btn.getAttribute('data-fig');
                     if (figCmd === 'lyrics') {
                       var lyOnNow = document.documentElement.classList.toggle('sd-fig-lyrics-on');
+                      btn.setAttribute('aria-pressed', String(lyOnNow));
                       if (lyOnNow) {
                         setTimeout(function () {
                           var lyb = document.querySelector('.sd-fig-lyrics-block');
@@ -1906,6 +1916,8 @@ class MainActivity : AppCompatActivity() {
                 } else if (wasOpen) {
                   html.classList.remove('sd-npv-open');
                   html.classList.remove('sd-fig-lyrics-on');
+                  var lyricsButton = document.querySelector('.sd-fig-lyrics-btn');
+                  if (lyricsButton) lyricsButton.setAttribute('aria-pressed', 'false');
                   var sdBf = document.getElementById('sd-back-float');
                   if (sdBf) sdBf.textContent = '‹';
                   var pans = document.querySelectorAll('.sd-panel-anc');
