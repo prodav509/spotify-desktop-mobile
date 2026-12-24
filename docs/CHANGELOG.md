@@ -1,7 +1,15 @@
 # Changelog — история версий
 
-> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.07.
+> Полная история разработки: от первой мобильной вёрстки (v1.37) до v2.08.
 
+## 2.08 — принят PR #1 (prodav509): phone-responsive UI
+
+- Смержен PR #1 «Adapt Spotify WebView controls, home feed and player to phone layouts» (ветка mobile-responsive-ui, коммит dd337b6; merge a3fc506).
+- CSS: переменные --sd-view/--sd-nav/--sd-header; #sd-bottom-nav top = calc(var(--sd-view) - var(--sd-nav)), height 124px при view 1667; активная вкладка зелёная; крупные заголовки (h2 26–40px), чипы 24px/min-height 68, карточки min-width 32vw/264, подписи 24px, поиск 28px, треклист 21px; убрана старая логика zoom .88 для чипов.
+- Now Playing: .sd-fig-info zoom 1.85, width 100% max 430; обложка --art-size min(84vw,100%, view-nav-620) → 672px; заголовок-заглушка «Сейчас играет»; landscape grid (не подтверждён на устройстве).
+- MainActivity: place() только пишет --sd-view; удалены ручные top/height навигации и __sdPlaceNav, удалён zoom чипов; nav получил role=navigation/aria-label.
+- Проверено на телефоне: npv открывается, panel/heart на месте, --sd-view 1667px, navTop 1543 h124, fs18; скрины artist/home/search; сборка и установка успешны. Landscape-тест: после поворота WebView 800×354, npv закрылся — не подтверждён.
+- versionName 2.08, versionCode 109.
 ## 2.07 — Lyrics не перекрывается навигацией; фикс ReferenceError
 
 - Причина перекрытия: lyrics-блок заканчивался на 1651, а фиксированная #sd-bottom-nav (top 1557, h 110) его перекрывала; скролл-контейнер упирался в max (scrollTop 81/82).
